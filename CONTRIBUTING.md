@@ -5,3 +5,18 @@ Use Node.js 24 and the pnpm version pinned in package.json. Run `pnpm install --
 Keep changes focused. Include a synthetic reproduction for bug fixes. Check both themes and keyboard navigation for UI changes. Explain the cost of any new dependency.
 
 Run `pnpm exec playwright install chromium`, `pnpm format` and `pnpm check`. Open a pull request describing the behavior, tests and bundle impact. See [AGENTS.md](AGENTS.md) for project conventions.
+
+## SQL integration
+
+With a local Docker daemon and Chromium installed, run `pnpm test:sql`. Select one
+engine with `pnpm test:sql -g mysql`, `-g mariadb` or `-g postgresql`. Set
+`CHROME_CHANNEL=chrome` to use an installed Chrome. Leave VITE_PARKER_ENDPOINT unset.
+The suite starts MariaDB 11.4, MySQL 8.4 and PostgreSQL 17 (Alpine) separately,
+using fresh containers, generated credentials, ephemeral loopback ports and
+synthetic rows. Each test removes its container and anonymous volumes on exit.
+
+A Playwright route implements the test host's v1 endpoint. The development-only
+mysql2 and pg clients provide parameter binding, precise decimals and a dedicated
+transaction connection. They add zero bytes to Parker's browser bundle.
+A foreign key blocks the second delete so the suite can verify rollback by rereading
+both rows. The normal check runs without Docker.

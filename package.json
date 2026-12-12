@@ -26,6 +26,7 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "test": "vitest run tests/unit.test.ts",
+    "test:sql": "PARKER_SQL_TEST=1 playwright test --workers=1",
     "test:e2e": "pnpm build && playwright test",
     "size": "node tests/size.mjs",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm size && playwright test"
@@ -35,7 +36,10 @@
     "@playwright/test": "^1.56.0",
     "@types/node": "^22.15.0",
     "@types/papaparse": "^5.5.2",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.0.0",
+    "mysql2": "^3.26.6",
+    "pg": "^8.23.1",
     "typescript": "~5.9.3",
     "vite": "^7.2.0",
     "vitest": "^4.0.0"
