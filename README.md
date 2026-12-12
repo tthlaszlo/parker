@@ -1,0 +1,92 @@
+# Parker
+
+Parker is an open-source database studio you can embed in a web application. Give users a place to explore tables, edit records, run queries and inspect keys without leaving your app.
+
+Parker runs in the browser as a custom element. Your application owns the database connection, credentials and permissions. Connect the element to a single HTTP endpoint or supply callbacks for your existing API.
+
+**Status** · Early development. Try the playground from source. There is no published npm release yet.
+
+## Try it locally
+
+Use Node.js 24 and pnpm 12.25.1.
+
+```sh
+git clone https://github.com/tthlaszlo/parker.git
+cd parker
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+Open the URL printed by Vite. The playground starts with synthetic data in memory. Edit a project, filter by status or switch to the key browser. Reload to restore the sample data.
+
+The sample adapter understands a subset of generated queries and commands. To test your own backend, set `VITE_PARKER_ENDPOINT` in `playground/.env.local` and restart Vite. Use a disposable test database. Operations against an external endpoint can change real data.
+
+## Database support
+
+| Engine            | Available in the preview                                                                        |
+| ----------------- | ----------------------------------------------------------------------------------------------- |
+| MariaDB and MySQL | Browse tables and views, inspect columns, indexes and relationships, filter, sort and edit rows |
+| PostgreSQL        | The same SQL workspace with schema-qualified names and numbered parameters                      |
+| Redis and Valkey  | Scan keys by pattern, explore prefixes, inspect values and expiry, rename keys and run commands |
+
+These adapters are covered by synthetic tests. Live-engine compatibility is still being validated.
+
+## Embed Parker
+
+Run `pnpm build` and copy the entire `dist` directory to a static path served by your application. Keep the generated chunks together so features can load on demand.
+
+```html
+<parker-studio style="height: 640px"></parker-studio>
+
+<script type="module">
+  import '/parker/index.js'
+
+  const studio = document.querySelector('parker-studio')
+  studio.config = {
+    dialect: 'postgresql',
+    databaseId: 'inventory',
+    endpoint: '/api/database',
+    features: { readOnly: true },
+    theme: { mode: 'auto', accentColor: '#106b59' }
+  }
+</script>
+```
+
+Set `config` as a JavaScript property. Each instance has its own Shadow DOM and state. Use `refresh()` after external changes, `reset()` to clear session state and `restart()` to reconnect.
+
+See the [integration guide](docs/integration.md) for the HTTP protocol, callback examples and framework bindings. The [TypeScript definitions](src/types.ts) list the configuration options.
+
+## Working with data
+
+- **Browse** a table with server-side filters, sorting and pagination. Select a row to inspect or edit it. Updates and deletes require a complete primary key.
+- **Inspect** the structure of a table. Open editable SQL templates for common schema changes.
+- **Query** the database in the SQL console. Run a selection with Ctrl/⌘ + Enter, format SQL, save session snippets and switch between grid and JSON results.
+- **Transfer** data with CSV imports and CSV, JSON or XLSX exports. Export a selection, the current page or the filtered table.
+- **Explore keys** with cursor-based scans. Inspect strings, hashes, lists, sets, sorted sets and streams. Edit strings, append collection entries and manage expiry.
+
+## Performance and customization
+
+The SQL workspace and key browser load separately. The grid renders visible cells with a small buffer. The editor, formatter, alternate keybindings and file tools load only when requested. Loading placeholders occupy the workspace while requests are pending.
+
+Use `theme.mode` for light, dark or system colors. Override individual tokens through `cssVariables`, including `--bg`, `--ink`, `--accent`, `--panel`, `--line` and `--radius`. Feature flags control which tools appear.
+
+## Development
+
+| Command         | Purpose                                           |
+| --------------- | ------------------------------------------------- |
+| `pnpm dev`      | Start the sample playground                       |
+| `pnpm build`    | Build browser modules and TypeScript declarations |
+| `pnpm test`     | Run unit tests                                    |
+| `pnpm test:e2e` | Run browser tests                                 |
+| `pnpm size`     | Check gzip budgets after building                 |
+| `pnpm check`    | Run all checks                                    |
+
+Install Chromium once with `pnpm exec playwright install chromium`. To use an installed Google Chrome, set `CHROME_CHANNEL=chrome`.
+
+## Roadmap
+
+- Validate all five adapters against live test environments.
+- Expand visual schema editing, collection pagination and keyboard navigation.
+- Extend localization and support streaming exports for larger datasets.
+
+See [Contributing](CONTRIBUTING.md) and [Security](SECURITY.md). Parker is available under the [MIT License](LICENSE).

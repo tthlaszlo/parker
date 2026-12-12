@@ -1,0 +1,99 @@
+import { strFromU8, unzipSync } from 'fflate'
+import { describe, expect, it, vi } from 'vitest'
+import { dialect } from '../src/dialects/sql'
+import { commands } from '../src/features/keys'
+import { xlsx } from '../src/features/xlsx'
+import { normalize, transport } from '../src/transport'
+
+const t = { schema: 'public', name: 'items' }
+describe('SQL', () => {
+  for (const engine of ['mysql', 'mariadb', 'postgresql'] as const) {
+    it('binds identifiers and values for ' + engine, () => {
+      const db = dialect({ dialect: engine })
+      const s = db.write(t, 'UPDATE', { name: "O'Reilly" }, { a: 1, b: 2 })
+      expect(s.params).toEqual(["O'Reilly", 1, 2])
+      expect(s.sql).not.toContain('Reilly')
+      expect(s.sql).toContain(engine === 'postgresql' ? '"b" = $3' : '`b` = ?')
+      expect(() => db.write(t, 'DELETE', {})).toThrow()
+      expect(() => db.write(t, 'UPDATE', { a: 2 }, { id: null })).toThrow()
+    })
+  }
+  it('supports driver-specific placeholders', () => {
+    const db = dialect({ dialect: 'mariadb', parameters: { style: 'format', escapePercent: true } })
+    expect(db.write(t, 'INSERT', { 'a%`': '40%' })).toEqual({
+      sql: 'INSERT INTO `public`.`items` (`a%%```) VALUES (%s)',
+      params: ['40%'],
+    })
+    expect(
+      dialect({ dialect: 'mysql', parameters: { style: 'named' } }).write(t, 'INSERT', { id: 4 })
+        .params,
+    ).toEqual({ p1: 4 })
+  })
+})
+it('preserves order, null and duplicate columns', () => {
+  expect(
+    normalize([
+      { a: null, b: 1 },
+      { b: 2, a: 3 },
+    ]).rows,
+  ).toEqual([
+    [null, 1],
+    [3, 2],
+  ])
+  expect(normalize([[1]], ['a']).columns).toEqual(['a'])
+  expect(normalize({ columns: ['x', 'x'], rows: [[1, 2]] }).columns).toEqual(['x', 'x'])
+})
+it('uses callbacks first and drops late results', async () => {
+  const ac = new AbortController()
+  const send = transport(
+    {
+      dialect: 'mysql',
+      endpoint: '/unused',
+      queryFn: async () => {
+        ac.abort()
+        return []
+      },
+    },
+    ac.signal,
+  )
+  await expect(send({ type: 'query', sql: 'SELECT 1' })).rejects.toMatchObject({
+    name: 'AbortError',
+  })
+})
+it('passes transaction and command arguments unchanged', async () => {
+  const query = { sql: 'INSERT INTO t VALUES (?)', params: [2] }
+  const send = transport(
+    { dialect: 'mysql', transactionFn: async (q) => q },
+    new AbortController().signal,
+  )
+  expect(await send({ type: 'transaction', queries: [query] })).toEqual([query])
+  expect(commands.hash).toContain('HSCAN')
+  expect(commands.stream).toContain('XRANGE')
+})
+it('builds versioned HTTP requests and reports errors', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValue(Response.json({ ok: false, error: { message: 'unavailable' } }))
+  vi.stubGlobal('fetch', fetch)
+  try {
+    const send = transport(
+      { dialect: 'redis', endpoint: '/db', databaseId: 'a' },
+      new AbortController().signal,
+    )
+    await expect(send({ type: 'command', args: ['PING'] })).rejects.toThrow('unavailable')
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+      version: 1,
+      databaseId: 'a',
+      type: 'command',
+      args: ['PING'],
+    })
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+it('writes text cells into an XLSX archive', async () => {
+  const blob = await xlsx([['name'], ['a&b']])
+  expect(
+    strFromU8(unzipSync(new Uint8Array(await blob.arrayBuffer()))['xl/worksheets/sheet1.xml']),
+  ).toContain('a&amp;b')
+})

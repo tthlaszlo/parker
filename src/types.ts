@@ -1,0 +1,45 @@
+export type Dialect = 'mariadb' | 'mysql' | 'postgresql' | 'redis' | 'valkey'
+export type Params = unknown[] | Record<string, unknown>
+export type Statement = { sql: string; params?: Params }
+export type RequestBody =
+  | ({ type: 'query' } & Statement)
+  | { type: 'transaction'; queries: Statement[] }
+  | { type: 'command'; args: string[] }
+export type Result = {
+  columns: (string | { name: string; type?: string })[]
+  rows: unknown[][]
+  rowCount?: number
+}
+export type QueryResult = Result | Record<string, unknown>[] | unknown[][]
+export type Options = { signal: AbortSignal; mode: 'array' | 'object' }
+export type ParametersConfig = {
+  style: 'qmark' | 'numbered' | 'named' | 'format' | 'custom'
+  escapePercent?: boolean
+  placeholder?: (index: number) => string
+}
+export interface Config {
+  dialect: Dialect
+  databaseId?: string
+  endpoint?: string
+  headers?: HeadersInit | (() => HeadersInit | Promise<HeadersInit>)
+  queryFn?: (sql: string, params: Params, options: Options) => Promise<QueryResult>
+  transactionFn?: (queries: Statement[], options: Options) => Promise<unknown[]>
+  commandFn?: (args: string[], options: Options) => Promise<unknown>
+  parameters?: ParametersConfig
+  features?: Partial<
+    Record<
+      'readOnly' | 'schemaReadOnly' | 'console' | 'schemaEditor' | 'export' | 'import' | 'snippets',
+      boolean
+    >
+  >
+  keySeparator?: string
+  pageSize?: number
+  batchSizes?: Partial<Record<'tables' | 'views' | 'columns' | 'indexes' | 'pks' | 'fks', number>>
+  theme?: { mode?: 'auto' | 'light' | 'dark'; accentColor?: string; borderRadius?: string }
+  cssVariables?: Record<string, string>
+  locale?: string
+  labels?: Record<string, string>
+  keepAlive?: boolean
+  onEvent?: (event: string, data?: unknown) => void
+  onError?: (error: Error, context: { operation: string }) => void
+}
