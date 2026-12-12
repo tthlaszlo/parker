@@ -12,11 +12,15 @@ import {
   show,
 } from '../core/ui'
 import { dialect, type Filter, limit, type Sort, type Table } from '../dialects/sql'
+import { format, labels } from '../messages'
+import { sqlLabels } from '../messages/sql'
 import { normalize } from '../transport'
 import type { Statement } from '../types'
 import type { SchemaAction } from './schema'
 export async function mount(ctx: Context) {
   const { main, side, config: c, run, send, state } = ctx
+  const l = labels(c, sqlLabels)
+  const { count, number } = ctx.i18n
   const db = dialect(c),
     size = limit(c.pageSize),
     flags = c.features
@@ -62,10 +66,17 @@ export async function mount(ctx: Context) {
   if (!main.querySelector('.loading')) return
   const label = (t: Table) => (c.dialect === 'postgresql' ? db.table(t) : t.name)
   const t = tables.find((x) => label(x) === state.get('table')) ?? tables[0]
-  explorer(ctx, 'Tables', tables.map(label), t ? label(t) : '', (name) => {
-    state.set('table', name)
-    ctx.refresh()
-  })
+  explorer(
+    ctx,
+    count('tables', tables.length),
+    l.searchTables,
+    tables.map(label),
+    t ? label(t) : '',
+    (name) => {
+      state.set('table', name)
+      ctx.refresh()
+    },
+  )
   const trail: string[] = JSON.parse(state.get('trail') ?? '[]')
   if (t && trail.at(-1) !== label(t)) {
     trail.push(label(t))
@@ -73,7 +84,7 @@ export async function mount(ctx: Context) {
   }
   if (trail.length > 1)
     side.append(
-      button('Back', () => {
+      button(l.back, () => {
         trail.pop()
         state.set('table', trail.at(-1) ?? '')
         state.set('trail', JSON.stringify(trail))
@@ -88,7 +99,7 @@ export async function mount(ctx: Context) {
   const loadColumns = (table: Table) =>
     all((n) => db.columns(table, n), limit(c.batchSizes?.columns, 250))
   const schemaButton = (action: SchemaAction) =>
-    button(action, () =>
+    button(l[action], () =>
       run(async () => {
         const { editSchema } = await import('./schema')
         editSchema(
@@ -110,13 +121,13 @@ export async function mount(ctx: Context) {
   if (!main.querySelector('.loading')) return
   const fields = meta.map((r) => String(r[0])),
     keys = meta.filter((r) => Number(r[4]) === 1).map((r) => String(r[0]))
-  if (ddl) side.append(schemaButton('Create table'))
+  if (ddl) side.append(schemaButton('createTable'))
   if (!t) {
-    main.replaceChildren(el('p', 'No tables found.'))
+    main.replaceChildren(el('p', l.noTables))
     return
   }
   state.set('table', label(t))
-  if (!fields.length) throw Error('No visible columns')
+  if (!fields.length) throw Error(l.noColumns)
   state.set(
     'schema',
     JSON.stringify(Object.fromEntries(tables.map((a) => [a.name, a === t ? fields : []]))),
@@ -137,7 +148,7 @@ export async function mount(ctx: Context) {
     offset = 0
   if (hidden.size === fields.length) hidden.clear()
   async function render() {
-    const pending = loading()
+    const pending = loading(ctx.i18n)
     main.replaceChildren(pending)
     const names = fields.filter((n) => !hidden.has(n) || keys.includes(n))
     const order = sort.concat(
@@ -153,22 +164,27 @@ export async function mount(ctx: Context) {
     const selected = new Set<number>()
     const top = bar(
       el('strong', label(t)),
-      button('Structure', structure),
-      button('Filter' + (filters.length ? ' · ' + filters.length : ''), filter),
-      button(hidden.size ? 'Columns · ' + hidden.size + ' hidden' : 'Columns', columnsDialog),
+      button(l.structure, structure),
+      button(filters.length ? count('activeFilters', filters.length) : l.filter, filter),
+      button(hidden.size ? count('hiddenColumns', hidden.size) : l.columns, columnsDialog),
     )
-    const count = el('span', data.length ? offset + 1 + '–' + (offset + data.length) : 'No rows')
-    const prev = button('Previous', () => {
+    const range = el(
+      'span',
+      data.length
+        ? format(l.rowRange, { first: number(offset + 1), last: number(offset + data.length) })
+        : l.noRows,
+    )
+    const prev = button(l.previous, () => {
         offset = Math.max(0, offset - size)
         run(render)
       }),
-      next = button('Next', () => {
+      next = button(l.next, () => {
         offset += size
         run(render)
       })
     prev.disabled = !offset
     next.disabled = rows.length <= size
-    const footer = bar(count, el('span', '', 'grow'), prev, next)
+    const footer = bar(range, el('span', '', 'grow'), prev, next)
     const identity = (i: number) =>
       Object.fromEntries(keys.map((k) => [k, data[i][columns.indexOf(k)]]))
     const execute = async (queries: Statement[]) => {
@@ -184,7 +200,11 @@ export async function mount(ctx: Context) {
         const original =
           index === undefined || (copy && keys.includes(field)) ? undefined : data[index][j]
         const box = input(field, original == null ? '' : show(original))
-        const choice = select(['Skip', 'Value', 'NULL'], field + ' mode')
+        const choice = select(['Skip', 'Value', 'NULL'], format(l.fieldMode, { field }), [
+          l.skip,
+          l.value,
+          l.nullValue,
+        ])
         choice.value =
           copy && original !== undefined ? (original === null ? 'NULL' : 'Value') : 'Skip'
         box.oninput = () => {
@@ -199,7 +219,7 @@ export async function mount(ctx: Context) {
       })
       dialog(
         ctx,
-        can ? (index === undefined || copy ? 'Add record' : 'Edit record') : 'Record',
+        can ? (index === undefined || copy ? l.addRecord : l.editRecord) : l.record,
         form,
         async () => {
           if (!can) return
@@ -213,7 +233,7 @@ export async function mount(ctx: Context) {
             db.write(t, insert ? 'INSERT' : 'UPDATE', changes, insert ? {} : identity(index)),
           ])
         },
-        can ? 'Save' : 'Close',
+        can ? l.save : l.close,
       )
     }
     const actions = bar()
@@ -221,35 +241,35 @@ export async function mount(ctx: Context) {
       const [first] = selected
       actions.replaceChildren()
       if (!selected.size) return
-      actions.append(el('span', selected.size + ' selected'))
+      actions.append(el('span', count('selected', selected.size)))
       if (selected.size === 1) {
-        actions.append(button(editable && keys.length ? 'Edit' : 'View', () => edit(first)))
+        actions.append(button(editable && keys.length ? l.edit : l.view, () => edit(first)))
         if (editable && fields.length === columns.length)
-          actions.append(button('Duplicate', () => edit(first, true)))
+          actions.append(button(l.duplicate, () => edit(first, true)))
       }
       if (editable && keys.length)
         actions.append(
-          button('Delete', () =>
+          button(l.delete, () =>
             dialog(
               ctx,
-              'Delete records?',
-              el('p', 'Permanently delete ' + selected.size + ' selected records?'),
+              l.deleteRecords,
+              el('p', count('confirmDelete', selected.size)),
               () => execute([...selected].map((i) => db.write(t, 'DELETE', {}, identity(i)))),
-              'Delete',
+              l.delete,
             ),
           ),
         )
     }
     function structure() {
       const tools = bar(
-        button('Data', () => run(render)),
+        button(l.data, () => run(render)),
         el('strong', label(t)),
       )
       for (const kind of ['indexes', 'fks'] as const) {
         tools.append(
-          button(kind === 'indexes' ? 'Indexes' : 'Foreign keys', () =>
+          button(kind === 'indexes' ? l.indexes : l.foreignKeys, () =>
             run(async () => {
-              const pending = loading()
+              const pending = loading(ctx.i18n)
               main.replaceChildren(tools, pending)
               const result = await all(
                 (n) => db.details(t, kind, n),
@@ -259,24 +279,23 @@ export async function mount(ctx: Context) {
               const headers =
                 kind === 'indexes'
                   ? pg
-                    ? ['Index', 'Definition']
-                    : ['Index', 'Column', 'Non-unique']
+                    ? [l.index, l.definition]
+                    : [l.index, l.column, l.nonUnique]
                   : pg
-                    ? ['Constraint', 'Definition']
-                    : ['Column', 'Table', 'Reference']
-              pending.replaceWith(result.length ? grid(headers, result) : el('p', 'No entries'))
+                    ? [l.constraint, l.definition]
+                    : [l.column, l.table, l.reference]
+              pending.replaceWith(
+                result.length ? grid(ctx.i18n, headers, result) : el('p', l.noEntries),
+              )
             }),
           ),
         )
       }
       if (ddl)
-        tools.append(
-          schemaButton(t.view ? 'Alter view' : 'Alter table'),
-          schemaButton('Create view'),
-        )
+        tools.append(schemaButton(t.view ? 'alterView' : 'alterTable'), schemaButton('createView'))
       main.replaceChildren(
         tools,
-        grid(['Column', 'Type', 'Nullable', 'Default', 'Primary key'], meta),
+        grid(ctx.i18n, [l.column, l.type, l.nullable, l.defaultValue, l.primaryKey], meta),
       )
     }
     function columnsDialog() {
@@ -292,25 +311,25 @@ export async function mount(ctx: Context) {
         })
       dialog(
         ctx,
-        'Columns',
+        l.columns,
         form,
         async () => {
-          if (!choices.some((e) => e.checked)) throw Error('Select at least one column')
+          if (!choices.some((e) => e.checked)) throw Error(l.selectColumn)
           hidden = new Set(fields.filter((_, i) => !choices[i].checked))
           await render()
         },
-        'Apply',
+        l.apply,
       )
     }
     function filter() {
       const form = el('div')
       function add(f?: Filter) {
-        const col = select(fields, 'Column'),
+        const col = select(fields, l.column),
           op = select(
             ['=', '<>', '<', '>', '<=', '>=', 'LIKE', 'IS NULL', 'IS NOT NULL'],
-            'Operator',
+            l.operator,
           ),
-          value = input('Value', f?.value)
+          value = input(l.value, f?.value)
         if (f) {
           col.value = f.column
           op.value = f.op
@@ -319,16 +338,16 @@ export async function mount(ctx: Context) {
           col,
           op,
           value,
-          button('Remove', () => row.remove()),
+          button(l.remove, () => row.remove()),
         )
         form.append(row)
       }
       if (filters.length) filters.forEach(add)
       else add()
-      form.prepend(button('Add condition', () => add()))
+      form.prepend(button(l.addCondition, () => add()))
       dialog(
         ctx,
-        'Filters',
+        l.filters,
         form,
         async () => {
           filters = Array.from(form.querySelectorAll('.bar'), (row) => ({
@@ -340,15 +359,15 @@ export async function mount(ctx: Context) {
           offset = 0
           await render()
         },
-        'Apply',
+        l.apply,
       )
     }
-    if (editable) top.append(button('Add record', () => edit(), 'primary'))
+    if (editable) top.append(button(l.addRecord, () => edit(), 'primary'))
     if (!flags?.readOnly && !flags?.schemaReadOnly && flags?.console !== false)
-      top.append(button('Open in SQL', () => open(statement)))
+      top.append(button(l.openSql, () => open(statement)))
     if (flags?.export !== false)
       top.append(
-        button('Export', () =>
+        button(l.export, () =>
           run(async () => {
             ;(await import('./files')).exportDialog(
               ctx,
@@ -375,7 +394,7 @@ export async function mount(ctx: Context) {
       )
     if (editable && flags?.import !== false)
       top.append(
-        button('Import', () =>
+        button(l.import, () =>
           run(async () => {
             ;(await import('./files')).importDialog(ctx, fields, (records) =>
               execute(records.map((r) => db.write(t, 'INSERT', r))),
@@ -385,6 +404,7 @@ export async function mount(ctx: Context) {
       )
     const indexes = visible.map((n) => columns.indexOf(n))
     const view = grid(
+      ctx.i18n,
       visible,
       data.map((r) => indexes.map((i) => r[i])),
       {
@@ -408,13 +428,20 @@ export async function mount(ctx: Context) {
         },
       },
     )
-    if (sort.length)
+    if (sort.length) {
+      const columns = sort.map((s) => s.column + (s.desc ? ' ↓' : ' ↑')).join(', ')
       top.append(
-        button(sort.map((s) => s.column + (s.desc ? ' ↓' : ' ↑')).join(', ') + ' ×', () => {
-          sort = []
-          run(render)
-        }),
+        button(
+          columns + ' ×',
+          () => {
+            sort = []
+            run(render)
+          },
+          '',
+          format(l.clearSort, { columns }),
+        ),
       )
+    }
     main.replaceChildren(top, actions, view, footer)
     actions.hidden = true
   }

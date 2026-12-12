@@ -1,7 +1,8 @@
 import { strToU8, zip } from 'fflate'
 import { show } from '../core/ui'
-export function xlsx(rows: unknown[][]) {
-  if (rows.length > 1048576 || rows[0].length > 16384) throw Error('Worksheet too large')
+import { fileLabels } from '../messages/files'
+export function xlsx(rows: unknown[][], l = fileLabels) {
+  if (rows.length > 1048576 || rows[0].length > 16384) throw Error(l.worksheetSize)
   const ns = 'http://schemas.openxmlformats.org/',
     sheet = ns + 'spreadsheetml/2006/main',
     rel = ns + 'officeDocument/2006/relationships'
@@ -12,7 +13,7 @@ export function xlsx(rows: unknown[][]) {
   const cell = (v: unknown) => {
     const s = v == null ? '' : show(v)
     if (s.length > 32767 || /[^\t\n\r\x20-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/u.test(s))
-      throw Error('Unsupported Excel cell')
+      throw Error(l.excelCell)
     return (
       '<c t="inlineStr"><is><t xml:space="preserve">' +
       s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') +

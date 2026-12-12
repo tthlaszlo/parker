@@ -1,5 +1,7 @@
 import { button, el, show } from '../core/ui'
+import { format, type Localization } from '../messages'
 export function grid(
+  { l, number }: Localization,
   columns: string[],
   rows: unknown[][],
   options: {
@@ -13,32 +15,36 @@ export function grid(
   const view = el('div', '', 'viewport'),
     plane = el('div', '', 'plane'),
     widths = columns.map(() => 180),
+    gutter = Math.max(56, number(rows.length).length * 10 + (options.select ? 32 : 12)),
     height = 38
   view.setAttribute('role', 'grid')
+  view.setAttribute('aria-label', l.grid)
   view.tabIndex = 0
   view.append(plane)
   function paint() {
     const top = Math.max(0, Math.floor(view.scrollTop / height) - 3),
       end = Math.min(rows.length, top + Math.ceil(view.clientHeight / height) + 8)
     plane.style.height = (rows.length + 1) * height + 'px'
-    plane.style.width = widths.reduce((a, b) => a + b, 56) + 'px'
+    plane.style.width = widths.reduce((a, b) => a + b, gutter) + 'px'
     const result = document.createDocumentFragment()
     function row(i: number) {
       const header = i === -1,
         r = el('div', '', 'row' + (header ? ' header' : ''))
       r.setAttribute('role', 'row')
       if (!header) r.style.top = (i + 1) * height + 'px'
-      const start = el('span', header ? '#' : String(i + 1), 'num')
+      const rowNumber = header ? '#' : number(i + 1)
+      const start = el('span', rowNumber, 'num')
+      start.style.width = `${gutter}px`
       if (!header && options.select) {
         const check = el('input')
         check.type = 'checkbox'
         check.checked = options.selected?.has(i) ?? false
-        check.setAttribute('aria-label', 'Select row ' + (i + 1))
+        check.setAttribute('aria-label', format(l.selectRow, { row: rowNumber }))
         check.onchange = () => options.select?.(i, check.checked)
         start.prepend(check)
       }
       r.append(start)
-      let x = 56
+      let x = gutter
       for (let j = 0; j < columns.length; j++) {
         const width = widths[j]
         x += width
@@ -53,6 +59,7 @@ export function grid(
           const name = options.sort
             ? button(String(value), () => options.sort?.(j))
             : el('b', String(value))
+          name.title = String(value)
           const handle = el('i')
           handle.onpointerdown = (e) => {
             const initial = e.clientX
@@ -64,7 +71,7 @@ export function grid(
           }
           cell.append(name, el('small', options.types?.[j] ?? ''), handle)
         } else {
-          const text = show(value)
+          const text = value === null ? l.nullValue : show(value)
           cell.textContent = text.slice(0, 500)
           cell.title = text.slice(0, 1000)
           cell.ondblclick = () => options.edit?.(i)

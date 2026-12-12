@@ -1,4 +1,5 @@
 import { type Action, bar, button, type Context, el, loading } from './core/ui'
+import { localize } from './messages'
 import css from './styles.css?inline'
 import { transport } from './transport'
 import type { Config } from './types'
@@ -64,7 +65,9 @@ export class ParkerStudio extends HTMLElement {
       main = el('main'),
       error = el('div', '', 'error')
     error.setAttribute('role', 'alert')
-    root.lang = config.locale ?? 'en'
+    const i18n = localize(config)
+    const { l } = i18n
+    root.lang = i18n.locale
     root.dataset.mode = config.theme?.mode ?? 'auto'
     if (config.theme?.accentColor) root.style.setProperty('--accent', config.theme.accentColor)
     if (config.theme?.borderRadius) root.style.setProperty('--radius', config.theme.borderRadius)
@@ -82,13 +85,14 @@ export class ParkerStudio extends HTMLElement {
           const problem = reason instanceof Error ? reason : new Error(String(reason))
           error.replaceChildren(
             el('span', problem.message),
-            button('Dismiss', () => error.replaceChildren()),
+            button(l.dismiss, () => error.replaceChildren()),
           )
           main.querySelector('.loading')?.remove()
           config.onError?.(problem, { operation: 'studio' })
         })
     }
     const context: Context = {
+      i18n,
       root,
       side,
       main,
@@ -117,11 +121,16 @@ export class ParkerStudio extends HTMLElement {
     const body = el('div', '', 'body')
     body.append(side, split, main)
     const header = bar(
-      button('☰', () => {
-        side.hidden = !side.hidden
-      }),
+      button(
+        '☰',
+        () => {
+          side.hidden = !side.hidden
+        },
+        '',
+        l.toggleSidebar,
+      ),
       el('strong', config.dialect.toUpperCase()),
-      button(config.labels?.browse ?? 'Browse', () => this.refresh(), 'active'),
+      button(l.browse, () => this.refresh(), 'active'),
     )
     if (
       config.features?.console !== false &&
@@ -129,7 +138,7 @@ export class ParkerStudio extends HTMLElement {
       !config.features?.schemaReadOnly
     )
       header.append(
-        button(config.labels?.console ?? 'Console', () =>
+        button(l.console, () =>
           run(async () => {
             ;(await import('./features/console')).openConsole(context)
           }),
@@ -137,10 +146,10 @@ export class ParkerStudio extends HTMLElement {
       )
     header.append(
       el('span', '', 'grow'),
-      button(config.labels?.refresh ?? 'Refresh', () => this.refresh()),
+      button(l.refresh, () => this.refresh()),
     )
     root.append(header, error, body)
-    main.append(loading())
+    main.append(loading(i18n))
     this.shadow.replaceChildren(style, root)
     run(async () => {
       const module = kv ? await import('./features/keys') : await import('./features/tables')

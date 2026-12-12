@@ -1,3 +1,5 @@
+import { format, labels } from '../messages'
+import { schemaLabels } from '../messages/schema'
 import type { Config } from '../types'
 import { dialect, type Table } from './sql'
 
@@ -11,6 +13,7 @@ export type Column = {
 
 export function schemaDialect(config: Config) {
   const { id, table } = dialect(config)
+  const l = labels(config, schemaLabels)
   const pg = config.dialect === 'postgresql'
   const types = [
     'INTEGER',
@@ -26,15 +29,13 @@ export function schemaDialect(config: Config) {
   const key = (name: string) => (pg ? name : name.toLowerCase())
   function validate(name: string) {
     if (!name.trim() || name !== name.trim() || /[\p{Cc}\p{Cs}]/u.test(name))
-      throw Error('Enter a name without control characters or surrounding spaces.')
-    if (pg && new TextEncoder().encode(name).length > 63)
-      throw Error('PostgreSQL names cannot exceed 63 bytes.')
-    if (!pg && (name.length > 64 || /[\u{10000}-\u{10ffff}]/u.test(name)))
-      throw Error('Use up to 64 basic multilingual plane characters.')
+      throw Error(l.invalidName)
+    if (pg && new TextEncoder().encode(name).length > 63) throw Error(l.postgresName)
+    if (!pg && (name.length > 64 || /[\u{10000}-\u{10ffff}]/u.test(name))) throw Error(l.mysqlName)
   }
   function target(t: Table) {
     validate(t.name)
-    if (!pg && /[./\\]/.test(t.name)) throw Error('Use a name without dots or slashes.')
+    if (!pg && /[./\\]/.test(t.name)) throw Error(l.invalidPath)
     return t.schema ? table(t) : id(t.name)
   }
 
@@ -72,30 +73,28 @@ export function schemaDialect(config: Config) {
         break
       case 'TEXT':
       case 'VARCHAR(255)':
-        if (!pg && type === 'TEXT') throw Error('Use VARCHAR for a text default.')
-        if (type !== 'TEXT' && Array.from(value).length > 255)
-          throw Error('Default exceeds 255 characters.')
-        if (/[\\\p{Cc}\p{Cs}]/u.test(value))
-          throw Error('Remove backslashes and control characters from the default.')
+        if (!pg && type === 'TEXT') throw Error(l.textDefault)
+        if (type !== 'TEXT' && Array.from(value).length > 255) throw Error(l.defaultLength)
+        if (/[\\\p{Cc}\p{Cs}]/u.test(value)) throw Error(l.defaultCharacters)
         return `'${value.replaceAll("'", "''")}'`
     }
-    throw Error(`Invalid default for ${type}.`)
+    throw Error(format(l.invalidDefault, { type }))
   }
 
   function columns(t: Table, fields: Column[], existing?: { names: string[]; hasKey: boolean }) {
-    if (!fields.length) throw Error('Add at least one column.')
+    if (!fields.length) throw Error(l.missingColumn)
     const used = new Set(existing?.names.map(key))
     const primary: string[] = []
     const definitions = fields.map((field) => {
       const { name, type, nullable } = field
       validate(name)
-      if (used.has(key(name))) throw Error(`Duplicate column: ${name}`)
+      if (used.has(key(name))) throw Error(format(l.duplicateColumn, { name }))
       used.add(key(name))
-      if (!types.includes(type)) throw Error('Unsupported column type.')
+      if (!types.includes(type)) throw Error(l.unsupportedType)
       if (field.primary) {
-        if (existing?.hasKey) throw Error('This table already has a primary key.')
-        if (nullable) throw Error('Primary keys cannot be nullable.')
-        if (!pg && type === 'TEXT') throw Error('Use VARCHAR for a text primary key.')
+        if (existing?.hasKey) throw Error(l.existingPrimary)
+        if (nullable) throw Error(l.nullablePrimary)
+        if (!pg && type === 'TEXT') throw Error(l.textPrimary)
         primary.push(id(name))
       }
       const value = literal(field)
@@ -118,17 +117,14 @@ export function schemaDialect(config: Config) {
 
   function rename(t: Table, names: string[], from: string, to: string) {
     validate(to)
-    if (!names.includes(from) || names.some((n) => key(n) === key(to)))
-      throw Error('Choose an existing column and an unused name.')
+    if (!names.includes(from) || names.some((n) => key(n) === key(to))) throw Error(l.invalidRename)
     return `ALTER TABLE ${target(t)} RENAME COLUMN ${id(from)} TO ${id(to)}`
   }
 
   function view(t: Table, source: Table, names: string[], previous?: string[]) {
-    if (!names.length) throw Error('Select at least one source column.')
-    if (t.schema === source.schema && key(t.name) === key(source.name))
-      throw Error('Choose a different source for the view.')
-    if (pg && previous?.some((name, i) => names[i] !== name))
-      throw Error('Keep existing PostgreSQL view columns in order. New columns can follow them.')
+    if (!names.length) throw Error(l.missingSourceColumn)
+    if (t.schema === source.schema && key(t.name) === key(source.name)) throw Error(l.sameSource)
+    if (pg && previous?.some((name, i) => names[i] !== name)) throw Error(l.viewOrder)
     const verb = previous ? 'CREATE OR REPLACE' : 'CREATE'
     return `${verb} VIEW ${target(t)} AS\nSELECT ${names.map(id).join(', ')}\nFROM ${table(source)}`
   }
