@@ -6,6 +6,32 @@ Keep changes focused. Include a synthetic reproduction for bug fixes. Check both
 
 Run `pnpm exec playwright install chromium`, `pnpm format` and `pnpm check`. Open a pull request describing the behavior, tests and bundle impact. See [AGENTS.md](AGENTS.md) for project conventions.
 
+## Package verification
+
+Run `pnpm test:package` with Chromium installed. This check also runs in `pnpm check`.
+It packs the build, compares the file list against the Vite manifest and public
+declarations, then installs the tarball offline in a temporary project. It checks
+strict TypeScript without React, adds the locked React 19 types for JSX and
+loads the installed modules in a browser using synthetic callbacks.
+
+### First release
+
+Keep `private: true` until a maintainer approves the release. A public registry
+lookup alone cannot establish publishing rights.
+
+1. Check `npm whoami`, `npm org ls tthlaszlo` and `npm view @tthlaszlo/db-studio versions`
+   against the public npm registry. Confirm the account can publish under the
+   chosen scope and the version is unused. Resolve any name conflict before proceeding.
+2. After approval, remove the private flag, confirm the name and version in the
+   package and examples, and run `pnpm check`, `pnpm test:sql` and `pnpm test:keys`.
+3. Run `npm pack --json --pack-destination ..`. Review the file list, MIT license
+   and third-party notices. Match the integrity digest to the tested archive.
+   Publish only that approved tarball with public access.
+4. Compare the registry's `dist.integrity` to the archive. Install the exact
+   version from the registry in a fresh project and verify registration,
+   lazy imports and types. Then update the README installation instructions
+   and move the unreleased changelog entries under the dated version.
+
 ## Host callback integration
 
 Run `pnpm test:e2e tests/host.spec.ts` to build Parker and exercise the callback

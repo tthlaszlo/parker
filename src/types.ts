@@ -1,6 +1,6 @@
-import type { Labels } from './messages'
+import type { Labels } from './messages/index.js'
 
-export type { Labels, PluralForms } from './messages'
+export type { Labels, PluralForms } from './messages/index.js'
 export type Dialect = 'mariadb' | 'mysql' | 'postgresql' | 'redis' | 'valkey'
 export type Params = unknown[] | Record<string, unknown>
 export type Statement = { sql: string; params?: Params }

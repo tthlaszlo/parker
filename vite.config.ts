@@ -4,5 +4,6 @@ export default defineConfig({
     lib: { entry: 'src/index.ts', formats: ['es'], fileName: () => 'index.js' },
     minify: 'esbuild',
     manifest: true,
+    license: { fileName: 'THIRD_PARTY_LICENSES.md' },
   },
 })

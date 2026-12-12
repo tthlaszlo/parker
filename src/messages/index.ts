@@ -1,8 +1,8 @@
-import type { consoleLabels } from './console'
-import type { fileLabels } from './files'
-import type { keyLabels } from './keys'
-import type { schemaLabels } from './schema'
-import type { sqlLabels } from './sql'
+import type { consoleLabels } from './console.js'
+import type { fileLabels } from './files.js'
+import type { keyLabels } from './keys.js'
+import type { schemaLabels } from './schema.js'
+import type { sqlLabels } from './sql.js'
 
 const common = {
   nullable: 'Nullable',

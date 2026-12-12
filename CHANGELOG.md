@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Prepared a browser-only npm tarball with TypeScript declarations, optional React 19 JSX types and bundled third-party licenses. Optional tools load on demand without extra package installs.
 - Streamed CSV and JSON exports in batches with progress and cancellation. Limited XLSX worksheets to 8 MiB of uncompressed XML.
 - Added per-instance translations, localized counts and plural forms across the interface.
 - Added visual table and view forms with SQL previews and explicit confirmation.
