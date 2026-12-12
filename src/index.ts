@@ -1,12 +1,13 @@
+import { version } from '../package.json'
 import { type Action, bar, button, type Context, el, loading } from './core/ui'
 import { localize } from './messages'
 import css from './styles.css?inline'
 import { transport } from './transport'
-import type { Config } from './types'
+import type { Config } from './types.js'
 
-export type * from './types'
+export type * from './types.js'
 export class ParkerStudio extends HTMLElement {
-  readonly packageVersion = '0.0.0'
+  readonly packageVersion = version
   private settings?: Config
   private controller?: AbortController
   private memory = new Map<string, string>()

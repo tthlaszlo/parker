@@ -1,6 +1,6 @@
 {
-  "name": "@parker/studio",
-  "version": "0.0.0",
+  "name": "@tthlaszlo/db-studio",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -8,7 +8,12 @@
   "repository": "github:tthlaszlo/parker",
   "packageManager": "pnpm@12.25.1",
   "files": [
-    "dist"
+    "dist/*.js",
+    "dist/index.d.ts",
+    "dist/react.d.ts",
+    "dist/types.d.ts",
+    "dist/messages/*.d.ts",
+    "dist/THIRD_PARTY_LICENSES.md"
   ],
   "exports": {
     ".": {
@@ -30,32 +35,31 @@
     "test:sql": "PARKER_SQL_TEST=1 playwright test --workers=1",
     "test:e2e": "pnpm build && playwright test",
     "size": "node tests/size.mjs",
-    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm size && playwright test"
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm size && playwright test && node tests/package.mjs",
+    "test:package": "pnpm build && node tests/package.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.3.0",
-    "@playwright/test": "^1.56.0",
-    "@types/node": "^22.15.0",
-    "@types/papaparse": "^5.5.2",
-    "@types/pg": "^8.23.1",
-    "@types/react": "^19.0.0",
-    "mysql2": "^3.26.6",
-    "pg": "^8.23.1",
-    "typescript": "~5.9.3",
-    "vite": "^7.2.0",
-    "vitest": "^4.0.0"
-  },
-  "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-sql": "^6.10.0",
     "@codemirror/language": "^6.13.1",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.3",
+    "@playwright/test": "^1.56.0",
     "@replit/codemirror-emacs": "^6.1.0",
     "@replit/codemirror-vim": "^6.4.0",
+    "@types/node": "^22.15.0",
+    "@types/papaparse": "^5.5.2",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.0.0",
     "fflate": "^0.8.4",
+    "mysql2": "^3.26.6",
     "papaparse": "^5.7.1",
-    "sql-formatter": "^15.10.0"
+    "pg": "^8.23.1",
+    "sql-formatter": "^15.10.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.2.0",
+    "vitest": "^4.0.0"
   }
 }

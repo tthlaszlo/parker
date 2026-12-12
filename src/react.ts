@@ -1,6 +1,6 @@
 import type * as React from 'react'
-import type { ParkerStudio } from './index'
-import type { Config } from './types'
+import type { ParkerStudio } from './index.js'
+import type { Config } from './types.js'
 
 declare module 'react' {
   namespace JSX {

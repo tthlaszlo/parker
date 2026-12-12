@@ -137,7 +137,7 @@ Call `connect` again with a distinct ID when changing databases. Each callback c
 
 Use the built module on the client. All bindings below assume the module has loaded before rendering and `config` contains the host settings.
 
-- **React 19** · Render `<parker-studio config={config} />`. Import the optional React declaration with a type-only import from the built `react.d.ts` module.
+- **React 19** · Render `<parker-studio config={config} />`. For the installed package, use `import '@tthlaszlo/db-studio'` to register the element and `import type {} from '@tthlaszlo/db-studio/react'` to augment JSX with `@types/react` 19. The React subpath only supplies types.
 - **Vue** · Register the tag in `compilerOptions.isCustomElement` and use `<parker-studio :config.prop="config" />`.
 - **Angular** · Enable `CUSTOM_ELEMENTS_SCHEMA` and use `<parker-studio [config]="config"></parker-studio>`.
 - **Svelte** · Use `<parker-studio bind:this={studio}></parker-studio>` and assign `studio.config = config` on mount.

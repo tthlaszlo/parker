@@ -4,7 +4,7 @@ Parker is an open-source database studio you can embed in a web application. Giv
 
 Parker runs in the browser as a custom element. Your application owns the database connection, credentials and permissions. Connect the element to a single HTTP endpoint or supply callbacks for your existing API.
 
-**Status** · Early development. Try the playground from source. There is no published npm release yet.
+**Status** · The first npm release is in preparation. Use the playground or install a locally built tarball until the release is published.
 
 ## Try it locally
 
@@ -29,9 +29,34 @@ The sample adapter understands a subset of generated queries and commands. You c
 | PostgreSQL        | The same SQL workspace with schema-qualified names and numbered parameters                      |
 | Redis and Valkey  | Scan keys by pattern, explore prefixes, inspect values and expiry, rename keys and run commands |
 
-These adapters are covered by synthetic tests. Live-engine compatibility is still being validated.
+The [integration suites](CONTRIBUTING.md) exercise all five engines in disposable containers with synthetic data.
 
 ## Embed Parker
+
+### Local npm package
+
+After installing the development dependencies, run these commands in the Parker checkout.
+
+```sh
+pnpm build
+npm pack --pack-destination ..
+```
+
+In your application, run `npm install /path/to/tthlaszlo-db-studio-0.1.0.tgz` with the archive from the parent directory. Import the package in your browser entry point before rendering the element.
+
+```ts
+import '@tthlaszlo/db-studio'
+import type { Config } from '@tthlaszlo/db-studio'
+
+const config: Config = { dialect: 'postgresql', endpoint: '/api/database' }
+const studio = document.createElement('parker-studio')
+studio.config = config
+document.body.append(studio)
+```
+
+For React 19 with TypeScript, also add `import type {} from '@tthlaszlo/db-studio/react'` to enable JSX types. The package includes its optional tools in lazy chunks. It installs no runtime dependencies.
+
+### Static hosting
 
 Run `pnpm build` and copy the entire `dist` directory to a static path served by your application. Keep the generated chunks together so features can load on demand.
 
@@ -74,20 +99,20 @@ Set `locale` and supply [typed labels](docs/integration.md#localization) to tran
 
 ## Development
 
-| Command         | Purpose                                           |
-| --------------- | ------------------------------------------------- |
-| `pnpm dev`      | Start the sample playground                       |
-| `pnpm build`    | Build browser modules and TypeScript declarations |
-| `pnpm test`     | Run unit tests                                    |
-| `pnpm test:e2e` | Run browser tests                                 |
-| `pnpm size`     | Check gzip budgets after building                 |
-| `pnpm check`    | Run all checks                                    |
+| Command             | Purpose                                           |
+| ------------------- | ------------------------------------------------- |
+| `pnpm dev`          | Start the sample playground                       |
+| `pnpm build`        | Build browser modules and TypeScript declarations |
+| `pnpm test`         | Run unit tests                                    |
+| `pnpm test:e2e`     | Run browser tests                                 |
+| `pnpm test:package` | Install and verify the npm tarball offline        |
+| `pnpm size`         | Check gzip budgets after building                 |
+| `pnpm check`        | Run all checks                                    |
 
 Install Chromium once with `pnpm exec playwright install chromium`. To use an installed Google Chrome, set `CHROME_CHANNEL=chrome`.
 
 ## Roadmap
 
-- Validate all five adapters against live test environments.
 - Expand visual schema editing, collection editing and keyboard navigation.
 
 See [Contributing](CONTRIBUTING.md) and [Security](SECURITY.md). Parker is available under the [MIT License](LICENSE).
