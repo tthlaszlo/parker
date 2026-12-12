@@ -1,0 +1,44 @@
+dialog.schema {
+  width: min(810px, 94vw);
+  overflow-wrap: anywhere;
+}
+.schema .definition,
+.schema .projection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  padding: 10px;
+  margin: 10px 0;
+  background: var(--panel);
+  border-radius: var(--radius);
+}
+.schema .definition label {
+  padding: 0;
+}
+.schema .definition label:has(input:not([type="checkbox"]), select) {
+  flex: 1 1 132px;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+}
+.schema .definition label:has(input[type="checkbox"]) {
+  min-height: 34px;
+}
+.schema input[type="checkbox"] {
+  order: -1;
+  accent-color: var(--accent);
+}
+.schema pre {
+  background: var(--panel);
+}
+.schema .bar {
+  position: sticky;
+  bottom: -16px;
+  background: var(--bg);
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.schema .bar button:first-child {
+  margin-right: auto;
+}

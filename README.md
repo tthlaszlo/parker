@@ -19,7 +19,7 @@ pnpm dev
 
 Open the URL printed by Vite. The playground starts with synthetic data in memory. Edit a project, filter by status or switch to the key browser. Reload to restore the sample data.
 
-The sample adapter understands a subset of generated queries and commands. To test your own backend, set `VITE_PARKER_ENDPOINT` in `playground/.env.local` and restart Vite. Use a disposable test database. Operations against an external endpoint can change real data.
+The sample adapter understands a subset of generated queries and commands. You can preview schema changes in sample mode. Applying them requires a connected SQL database. To test your own backend, set `VITE_PARKER_ENDPOINT` in `playground/.env.local` and restart Vite. Use a disposable test database. Operations against an external endpoint can change real data.
 
 ## Database support
 
@@ -59,7 +59,7 @@ See the [integration guide](docs/integration.md) for the HTTP protocol, callback
 ## Working with data
 
 - **Browse** a table with server-side filters, sorting and pagination. Select a row to inspect or edit it. Updates and deletes require a complete primary key.
-- **Inspect** the structure of a table. Open editable SQL templates for common schema changes.
+- **Edit the schema** with forms to create tables, add or rename columns and define or replace views. Review the [generated SQL](docs/integration.md#visual-schema-editor) before confirming a change.
 - **Query** the database in the SQL console. Run a selection with Ctrl/⌘ + Enter, format SQL, save session snippets and switch between grid and JSON results.
 - **Transfer** data with CSV imports and CSV, JSON or XLSX exports. Export a selection, the current page or the filtered table.
 - **Explore keys** with cursor-based scans. Inspect strings, hashes, lists, sets, sorted sets and streams. Edit strings, append collection entries and manage expiry.
