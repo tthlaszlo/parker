@@ -61,7 +61,7 @@ See the [integration guide](docs/integration.md) for the HTTP protocol, callback
 - **Browse** a table with server-side filters, sorting and pagination. Select a row to inspect or edit it. Updates and deletes require a complete primary key.
 - **Edit the schema** with forms to create tables, add or rename columns and define or replace views. Review the [generated SQL](docs/integration.md#visual-schema-editor) before confirming a change.
 - **Query** the database in the SQL console. Run a selection with Ctrl/⌘ + Enter, format SQL, save session snippets and switch between grid and JSON results.
-- **Transfer** data with CSV imports and CSV, JSON or XLSX exports. Export a selection, the current page or the filtered table.
+- **Transfer** data with CSV imports and CSV, JSON or XLSX exports. Export a selection, the current page or the filtered table. [Stream large CSV and JSON files](docs/integration.md#streaming-exports) to disk or a writable stream supplied by your app.
 - **Explore keys** with cursor-based scans. Inspect strings, hashes, lists, sets, sorted sets and streams. Edit strings, append collection entries and manage expiry.
 
 ## Performance and customization
@@ -89,6 +89,5 @@ Install Chromium once with `pnpm exec playwright install chromium`. To use an in
 
 - Validate all five adapters against live test environments.
 - Expand visual schema editing, collection editing and keyboard navigation.
-- Support streaming exports for larger datasets.
 
 See [Contributing](CONTRIBUTING.md) and [Security](SECURITY.md). Parker is available under the [MIT License](LICENSE).

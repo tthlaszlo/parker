@@ -1,11 +1,13 @@
-import { type Context, dialog, el, select, show } from '../core/ui'
+import { bar, type Context, dialog, el, select } from '../core/ui'
 import { labels } from '../messages'
 import { fileLabels } from '../messages/files'
+import { download, streamExport } from './stream'
+
 export function exportDialog(
   ctx: Context,
   columns: string[],
   rows: unknown[][],
-  all?: (signal: AbortSignal, progress: (count: number) => void) => Promise<unknown[][]>,
+  all?: (signal: AbortSignal) => AsyncIterable<unknown[][]>,
 ) {
   const l = labels(ctx.config, fileLabels)
   const { count } = ctx.i18n
@@ -19,37 +21,48 @@ export function exportDialog(
       const cancel = new AbortController(),
         progress = el('progress'),
         stop = el('button', l.cancelExport),
-        panel = section(progress, stop)
+        panel = bar(progress, stop)
       progress.setAttribute('aria-label', l.export)
-      stop.onclick = () => cancel.abort()
-      ctx.main.prepend(panel)
+      stop.onclick = () => {
+        cancel.abort()
+        panel.remove()
+      }
+      ctx.root.append(panel)
       const signal = AbortSignal.any([ctx.signal, cancel.signal])
+      function* current() {
+        for (let i = 0; i < rows.length; i += 500) yield rows.slice(i, i + 500)
+      }
+      async function* batches() {
+        let written = 0
+        const source = scope.selectedIndex && all ? all(signal) : current()
+        for await (const batch of source) {
+          signal.throwIfAborted()
+          yield batch
+          written += batch.length
+          stop.textContent = count('exportProgress', written)
+          // Give input and rendering a turn even with an in-memory adapter.
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          signal.throwIfAborted()
+        }
+      }
       try {
-        if (scope.selectedIndex && all)
-          rows = await all(signal, (n) => {
-            stop.textContent = count('exportProgress', n)
-          })
-        signal.throwIfAborted()
-        let blob: Blob
-        if (format.value === 'XLSX')
-          blob = await (await import('./xlsx')).xlsx([columns, ...rows], l)
-        else if (format.value === 'CSV')
-          blob = new Blob(
-            [
-              (await import('papaparse')).default.unparse(
-                [columns, ...rows.map((row) => row.map((v) => (v == null ? '' : show(v))))],
-                { escapeFormulae: true },
-              ),
-            ],
-            { type: 'text/csv' },
+        if (format.value === 'XLSX') {
+          const { xlsx } = await import('./xlsx')
+          const blob = await xlsx(columns, batches(), signal, l)
+          signal.throwIfAborted()
+          download(blob, 'export.xlsx')
+        } else {
+          await streamExport(
+            format.value,
+            columns,
+            batches(),
+            signal,
+            l.downloadSize,
+            ctx.config.openExport,
           )
-        else blob = new Blob([JSON.stringify({ columns, rows })], { type: 'application/json' })
-        signal.throwIfAborted()
-        const a = el('a')
-        a.href = URL.createObjectURL(blob)
-        a.download = 'export.' + format.value.toLowerCase()
-        a.click()
-        setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+        }
+      } catch (error) {
+        if (!signal.aborted) throw error
       } finally {
         panel.remove()
       }

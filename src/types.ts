@@ -28,6 +28,7 @@ export interface Config {
   queryFn?: (sql: string, params: Params, options: Options) => Promise<QueryResult>
   transactionFn?: (queries: Statement[], options: Options) => Promise<unknown[]>
   commandFn?: (args: string[], options: Options) => Promise<unknown>
+  openExport?: (filename: string, signal: AbortSignal) => Promise<WritableStream<Uint8Array>>
   parameters?: ParametersConfig
   features?: Partial<
     Record<

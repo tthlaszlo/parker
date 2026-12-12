@@ -177,11 +177,37 @@ The [message dictionaries](../src/messages) list the keys and English templates 
 
 Use `{count}` in `tables`, `keys`, `activeFilters`, `hiddenColumns`, `selected`, `confirmDelete`, `exportRows`, `exportProgress`, `importRows` and `expiry`. Each accepts a single template or a `PluralForms` object with any of `zero`, `one`, `two`, `few`, `many` and `other`. Parker selects the cardinal form with `Intl.PluralRules`, then tries `other`, then the English form for the count. The number itself always uses the instance's `Intl.NumberFormat`. The original `browse`, `console` and `refresh` overrides still work.
 
+## Streaming exports
+
+**Current rows** exports selected records in grid order, or the current page when nothing is selected. Console results use the rows already in memory. **All filtered rows** starts at offset zero and requests 500 rows at a time. Parker keeps the visible columns, filters and sort order from the start of the export, including primary keys as sort tie-breakers. Use a unique order and stable source data to avoid missing or repeated rows during offset pagination. These reads do not create a database snapshot.
+
+CSV and JSON are written as UTF-8. CSV has one header, CRLF separators, empty fields for nulls and spreadsheet formula escaping. JSON keeps the `{ "columns": [...], "rows": [...] }` structure. Parker waits for each write before fetching more rows. Memory use depends on the size of one batch, including any large cells, and the destination's buffering. The cancel button shows the number of processed rows. Cancellation signals pending reads and aborts the stream. An error is reported through the usual alert and `onError`. Start another export to retry.
+
+In a top-level page with `showSaveFilePicker`, choose a file to stream directly to disk. Dismissing the picker cancels the export. In frames and browsers without that API, Parker buffers up to 16 MiB for a regular download. Larger files require a streaming destination or narrower filters.
+
+To choose the destination yourself, set `openExport(filename, signal)`. It takes precedence over the picker and download fallback for CSV and JSON. Return a promise for a fresh, unlocked `WritableStream<Uint8Array>`. For example, an app that already has permission to write a directory can use its handle.
+
+```ts
+import type { Config } from './parker/index.js'
+
+function exportTo(directory: FileSystemDirectoryHandle): NonNullable<Config['openExport']> {
+  return async (filename, signal) => {
+    const file = await directory.getFileHandle(filename, { create: true })
+    signal.throwIfAborted()
+    return file.createWritable()
+  }
+}
+```
+
+The suggested names are `export.csv` and `export.json`. Closing the example stream replaces the destination file. For custom streams, honor the signal during pending operations, commit on close and discard partial output on abort or write failure.
+
+XLSX uses a separate download with text cells. Parker limits the uncompressed worksheet XML to 8 MiB including the header, markup and escaped text. Each sheet supports up to 16,384 columns and each cell up to 32,767 UTF-16 code units. An oversized export stops without downloading a partial workbook.
+
 ## Controls and limits
 
 - Set `features.readOnly` to hide mutations and the console. `schemaReadOnly` retains row editing and hides schema operations and unrestricted console access. Enforce all permissions on the server.
 - `pageSize` defaults to 50. Metadata batches use `batchSizes.tables`, `columns`, `indexes` and `fks`. Views and primary keys are included in table and column discovery.
 - Use `onEvent` for ready and saved events, and `onError` to handle failures. Keep `keepAlive` off unless your framework temporarily detaches the element.
 - Filters, history and snippets are held in memory. Disconnecting normally aborts requests. Call `reset()` to discard session data.
-- CSV import accepts up to 1,000 data rows and 5 MB with a matching header. Values are strings. Filtered exports request batches of 500 and assemble the file in memory. Use bounded datasets. XLSX values are written as text.
+- CSV import accepts up to 1,000 data rows and 5 MB with a matching header. Values are strings.
 - Use Next batch to page through collection values. Enter commands as JSON arrays such as `["GET","app:theme"]`.
