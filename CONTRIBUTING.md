@@ -6,6 +6,14 @@ Keep changes focused. Include a synthetic reproduction for bug fixes. Check both
 
 Run `pnpm exec playwright install chromium`, `pnpm format` and `pnpm check`. Open a pull request describing the behavior, tests and bundle impact. See [AGENTS.md](AGENTS.md) for project conventions.
 
+## Host callback integration
+
+Run `pnpm test:e2e tests/host.spec.ts` to build Parker and exercise the callback
+adapter in a browser. These tests also run in `pnpm check`. A temporary loopback
+HTTP server serves the distribution and a synthetic command and batch API.
+Node's built-in SQLite runs the fixture reads and writes in memory. Catalog
+responses are synthetic. This test adds no browser dependency or database dialect.
+
 ## SQL integration
 
 With a local Docker daemon and Chromium installed, run `pnpm test:sql`. Select one

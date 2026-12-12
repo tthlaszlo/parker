@@ -84,7 +84,54 @@ For Redis or Valkey, implement `commandFn(args, { signal })`. Set `keySeparator`
 | named           | `:p1`, `:p2` with an object of values       |
 | custom          | `placeholder(index)` with a one-based index |
 
-Percent escaping applies to generated parameterized statements. The console sends SQL as entered with the parameters supplied in the JSON field.
+With `style: 'format'` and `escapePercent: true`, Parker doubles literal percent signs in generated SQL only when binding parameters. For example, editing a table called `stock%s` produces this statement and separate values.
+
+```json
+{
+  "sql": "UPDATE `main`.`stock%%s` SET `note` = %s WHERE `id` = %s",
+  "params": ["O'Brien 50% %s", 1]
+}
+```
+
+The host's parameter binder must interpret `%%` as one percent sign and `%s` as a placeholder in a single pass. Pass the values through unchanged. For generated statements with no parameters, skip format processing so the table name stays `stock%s`. The console sends SQL as entered with the parameters supplied in the JSON field.
+
+### Mapping an existing API
+
+Suppose a host accepts one `command` or an atomic `batch` of commands at a database-specific URL. Each command has `text` and `values`. Successful responses wrap results in `data`, and failures return an HTTP error with a display-safe `message`. The following frontend adapter handles both operations.
+
+```ts
+function connect(databaseId: string) {
+  const url = '/api/inventory/' + encodeURIComponent(databaseId)
+  async function post(body: unknown, signal: AbortSignal) {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    })
+    const payload = await response.json()
+    if (!response.ok) throw new Error(payload.message ?? 'Request failed')
+    return payload.data
+  }
+
+  studio.config = {
+    databaseId,
+    dialect: 'mariadb',
+    parameters: { style: 'format', escapePercent: true },
+    queryFn: (text, values, { signal }) => post({ command: { text, values } }, signal),
+    transactionFn: (queries, { signal }) => {
+      const batch = queries.map(({ sql, params }) => ({ text: sql, values: params ?? [] }))
+      return post({ batch }, signal)
+    },
+  }
+}
+
+connect('current')
+```
+
+For a query, unwrap object rows such as `[{"id":1,"note":"spare"}]`, positional rows such as `[[1,"spare"]]` in SELECT order, or a structured result such as `{"columns":["id","note"],"rows":[[1,"spare"]]}`. For a batch, return one result per statement in order. The host must roll back the entire batch on failure. Reject the callback once so Parker displays the error and calls `onError`. Never retry writes automatically.
+
+Call `connect` again with a distinct ID when changing databases. Each callback captures its own URL. Parker aborts the old signal and discards late results even if the host finishes a pending read. The [browser integration test](../tests/host.spec.ts) exercises this mapping with synthetic data.
 
 ## Host bindings
 
