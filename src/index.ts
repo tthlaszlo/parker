@@ -48,6 +48,10 @@ export class ParkerStudio extends HTMLElement {
     this.restart()
   }
   restart() {
+    this.connect(true)
+  }
+  private connect(invalidate: boolean) {
+    if (invalidate) this.memory.delete('catalog')
     this.controller?.abort()
     this.controller = undefined
     const config = this.settings
@@ -93,7 +97,7 @@ export class ParkerStudio extends HTMLElement {
       run,
       send: transport(config, signal),
       state: this.memory,
-      refresh: () => this.refresh(),
+      refresh: () => this.connect(false),
     }
     const kv = ['valkey', 'redis'].includes(config.dialect)
     const split = el('div', '', 'split')

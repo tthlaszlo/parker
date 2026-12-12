@@ -103,4 +103,4 @@ Use the built module on the client. All bindings below assume the module has loa
 - Use `onEvent` for ready and saved events, and `onError` to handle failures. Keep `keepAlive` off unless your framework temporarily detaches the element.
 - Filters, history and snippets are held in memory. Disconnecting normally aborts requests. Call `reset()` to discard session data.
 - CSV import accepts up to 1,000 data rows and 5 MB with a matching header. Values are strings. Filtered exports request batches of 500 and assemble the file in memory. Use bounded datasets. XLSX values are written as text.
-- The collection inspector shows the first batch. Use the command console for further pages. Enter commands as JSON arrays such as `["GET","app:theme"]`.
+- Use Next batch to page through collection values. Enter commands as JSON arrays such as `["GET","app:theme"]`.

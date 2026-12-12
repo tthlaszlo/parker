@@ -43,13 +43,21 @@ export async function mount(ctx: Context) {
       if (page.rows.length < batch) return rows
     }
   }
-  const tables = (await all(db.tables, limit(c.batchSizes?.tables, 250))).map(
-    ([schema, name, kind]) => ({
-      schema: String(schema),
-      name: String(name),
-      view: kind === 'VIEW',
-    }),
-  )
+  async function catalog(): Promise<unknown[][]> {
+    const cached = state.get('catalog')
+    if (cached) {
+      const { time, rows } = JSON.parse(cached)
+      if (Date.now() - time < 30000) return rows
+    }
+    const rows = await all(db.tables, limit(c.batchSizes?.tables, 250))
+    if (rows.length <= 2000) state.set('catalog', JSON.stringify({ time: Date.now(), rows }))
+    return rows
+  }
+  const tables = (await catalog()).map(([schema, name, kind]) => ({
+    schema: String(schema),
+    name: String(name),
+    view: kind === 'VIEW',
+  }))
   if (!main.querySelector('.loading')) return
   const label = (t: Table) => (c.dialect === 'postgresql' ? db.table(t) : t.name)
   const t = tables.find((x) => label(x) === state.get('table')) ?? tables[0]

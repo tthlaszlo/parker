@@ -75,7 +75,7 @@ export async function mount(ctx: Context) {
         }),
       )
   }
-  async function open(key: string) {
+  async function open(key: string, position = '0') {
     const pending = loading()
     main.replaceChildren(pending)
     const type = String(await cmd('TYPE', key))
@@ -85,7 +85,14 @@ export async function mount(ctx: Context) {
       main.replaceChildren(el('p', 'Unavailable key · ' + type))
       return
     }
-    const [ttl, value] = await Promise.all([cmd('TTL', key), cmd(spec[0], key, ...spec.slice(1))])
+    const args = spec.slice(1)
+    if (type === 'hash' || type === 'set') args[0] = position
+    if (type === 'list' || type === 'zset') {
+      args[0] = position
+      args[1] = String(Number(position) + 99)
+    }
+    if (type === 'stream' && position !== '0') args[0] = '(' + position
+    const [ttl, value] = await Promise.all([cmd('TTL', key), cmd(spec[0], key, ...args)])
     if (!main.contains(pending)) return
     const tools = bar(
       el('strong', key),
@@ -166,7 +173,22 @@ export async function mount(ctx: Context) {
       tools,
       el('pre', typeof value === 'string' ? value : JSON.stringify(value, null, 2)),
     )
-    if (type !== 'string') main.append(el('small', 'First batch · up to 100 requested'))
+    if (type !== 'string') {
+      const next =
+        type === 'set' || type === 'hash'
+          ? String(value[0])
+          : type === 'stream'
+            ? value.length === 100
+              ? String(value.at(-1)[0])
+              : '0'
+            : value.length === (type === 'zset' ? 200 : 100)
+              ? String(Number(position) + 100)
+              : '0'
+      const controls = bar(el('small', 'Batch · ' + position))
+      if (position !== '0') controls.append(button('First batch', () => run(() => open(key))))
+      if (next !== '0') controls.append(button('Next batch', () => run(() => open(key, next))))
+      main.append(controls)
+    }
   }
   await scan()
   const active = state.get('key') ?? keys[0]

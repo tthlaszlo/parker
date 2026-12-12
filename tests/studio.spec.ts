@@ -90,3 +90,42 @@ test('discards late results after a connection change', async ({ page }) => {
   await expect(page.getByText('No keys in this batch')).toBeVisible()
   await expect(page.getByText('No tables found.')).toHaveCount(0)
 })
+test('embeds the built distribution with lazy chunks', async ({ page }) => {
+  const requests: string[] = []
+  await page.route('**/preview/**', async (route) => {
+    const name = new URL(route.request().url()).pathname.split('/').at(-1)
+    if (!name)
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `<parker-studio style="height:500px"></parker-studio><script type="module">
+ import './index.js'
+ document.querySelector('parker-studio').config={dialect:'redis',commandFn:async ([command])=>({SCAN:['0',['sample']],TYPE:'string',GET:'Built module loaded',TTL:-1})[command]}
+ </script>`,
+      })
+    if (!/^[a-zA-Z0-9_-]+\.js$/.test(name)) return route.abort()
+    requests.push(name)
+    return route.fulfill({ path: 'dist/' + name, contentType: 'text/javascript' })
+  })
+  await page.goto('/preview/')
+  await expect(page.getByText('Built module loaded')).toBeVisible()
+  expect(requests.some((n) => n.startsWith('keys-'))).toBe(true)
+  expect(requests.some((n) => /^(tables|console|editor|grid)-/.test(n))).toBe(false)
+})
+test('paginates collection values without fetching other keys', async ({ page }) => {
+  await page.locator('parker-studio').evaluate((node) => {
+    Object.assign(node, {
+      config: {
+        dialect: 'redis',
+        commandFn: async ([command, , cursor]: string[]) => {
+          if (command === 'SCAN') return ['0', ['sample']]
+          if (command === 'TYPE') return 'hash'
+          if (command === 'TTL') return -1
+          return cursor === '0' ? ['17', ['a', 'one']] : ['0', ['b', 'two']]
+        },
+      },
+    })
+  })
+  await page.getByText('Next batch').click()
+  await expect(page.locator('pre')).toContainText('two')
+  await expect(page.getByText('Next batch')).toHaveCount(0)
+})

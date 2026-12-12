@@ -86,7 +86,7 @@ Install Chromium once with `pnpm exec playwright install chromium`. To use an in
 ## Roadmap
 
 - Validate all five adapters against live test environments.
-- Expand visual schema editing, collection pagination and keyboard navigation.
+- Expand visual schema editing, collection editing and keyboard navigation.
 - Extend localization and support streaming exports for larger datasets.
 
 See [Contributing](CONTRIBUTING.md) and [Security](SECURITY.md). Parker is available under the [MIT License](LICENSE).
