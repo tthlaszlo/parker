@@ -1,3 +1,4 @@
+import { format, labels } from '../messages'
 import type { Config, QueryResult, RequestBody } from '../types'
 export function normalize(data: QueryResult, names: string[] = []) {
   if (!Array.isArray(data))
@@ -19,6 +20,12 @@ export function normalize(data: QueryResult, names: string[] = []) {
   }
 }
 export function transport(c: Config, signal: AbortSignal) {
+  const l = labels(c, {})
+  const missing = {
+    query: l.missingQuery,
+    transaction: l.missingTransaction,
+    command: l.missingCommand,
+  }
   return async (body: RequestBody, mode: 'object' | 'array' = 'object') => {
     signal.throwIfAborted()
     const opts = { signal, mode }
@@ -26,7 +33,7 @@ export function transport(c: Config, signal: AbortSignal) {
       if (body.type === 'query' && c.queryFn) return c.queryFn(body.sql, body.params ?? [], opts)
       if (body.type === 'transaction' && c.transactionFn) return c.transactionFn(body.queries, opts)
       if (body.type === 'command' && c.commandFn) return c.commandFn(body.args, opts)
-      if (!c.endpoint) throw Error('Missing transport for ' + body.type)
+      if (!c.endpoint) throw Error(missing[body.type])
       const headers = new Headers(typeof c.headers === 'function' ? await c.headers() : c.headers)
       headers.set('Content-Type', 'application/json')
       const response = await fetch(c.endpoint, {
@@ -35,9 +42,9 @@ export function transport(c: Config, signal: AbortSignal) {
         signal,
         body: JSON.stringify({ version: 1, databaseId: c.databaseId, ...body }),
       })
-      if (!response.ok) throw Error('HTTP ' + response.status)
+      if (!response.ok) throw Error(format(l.httpError, { status: String(response.status) }))
       const data = await response.json()
-      if (data.ok !== true) throw Error(data.error?.message ?? 'Request failed')
+      if (data.ok !== true) throw Error(data.error?.message ?? l.requestFailed)
       return data.result
     }
     const result = await send()

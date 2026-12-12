@@ -154,11 +154,33 @@ Choose a type from the dialect's list. Leave a default empty to omit it. Use sig
 
 The editor loads on demand and works with `features.console: false`. Hide it with `features.schemaEditor: false`, `features.schemaReadOnly: true` or `features.readOnly: true`. Disabling the editor alone leaves any enabled SQL console available.
 
+## Localization
+
+Set `locale` to a BCP 47 language tag and pass your translations in `labels`. The locale sets the workspace language, number formatting, search case mapping and plural rules. Invalid or unsupported tags fall back to `en`. Parker includes English defaults. Your application supplies any other language and can load its dictionary on demand. Assign a new config to change languages for one instance.
+
+```ts
+import type { Labels } from './parker/index.js'
+
+const labels = {
+  browse: 'Explore',
+  searchTables: 'Find a table',
+  selectRow: 'Select record {row}',
+  selected: { one: '{count} record selected', other: '{count} records selected' },
+  noRows: 'No matching records',
+  invalidDefault: 'Check the default for {type}.',
+} satisfies Labels
+
+studio.config = { ...config, locale: 'en-GB', labels }
+```
+
+The [message dictionaries](../src/messages) list the keys and English templates for the workspace, SQL, schema forms, keys, console and file tools. Use the same named placeholders in any order. For example, `rowRange` accepts `{first}` and `{last}`. Labels and substitutions render as plain text. Database names, values, commands, SQL, host errors and cursor tokens retain their original text. The browser controls native file picker text.
+
+Use `{count}` in `tables`, `keys`, `activeFilters`, `hiddenColumns`, `selected`, `confirmDelete`, `exportRows`, `exportProgress`, `importRows` and `expiry`. Each accepts a single template or a `PluralForms` object with any of `zero`, `one`, `two`, `few`, `many` and `other`. Parker selects the cardinal form with `Intl.PluralRules`, then tries `other`, then the English form for the count. The number itself always uses the instance's `Intl.NumberFormat`. The original `browse`, `console` and `refresh` overrides still work.
+
 ## Controls and limits
 
 - Set `features.readOnly` to hide mutations and the console. `schemaReadOnly` retains row editing and hides schema operations and unrestricted console access. Enforce all permissions on the server.
 - `pageSize` defaults to 50. Metadata batches use `batchSizes.tables`, `columns`, `indexes` and `fks`. Views and primary keys are included in table and column discovery.
-- Set `locale` for the element language. The `browse`, `console` and `refresh` labels can be overridden. Other text is currently English.
 - Use `onEvent` for ready and saved events, and `onError` to handle failures. Keep `keepAlive` off unless your framework temporarily detaches the element.
 - Filters, history and snippets are held in memory. Disconnecting normally aborts requests. Call `reset()` to discard session data.
 - CSV import accepts up to 1,000 data rows and 5 MB with a matching header. Values are strings. Filtered exports request batches of 500 and assemble the file in memory. Use bounded datasets. XLSX values are written as text.

@@ -1,9 +1,13 @@
 import { bar, button, type Context, el, input, select } from '../core/ui'
 import { type Column, schemaDialect } from '../dialects/schema'
 import type { Table } from '../dialects/sql'
+import { format, labels } from '../messages'
+import { schemaLabels } from '../messages/schema'
+import { sqlLabels } from '../messages/sql'
 import css from './schema.css?inline'
 
-export type SchemaAction = 'Create table' | 'Alter table' | 'Create view' | 'Alter view'
+export type SchemaAction = 'createTable' | 'alterTable' | 'createView' | 'alterView'
+type Messages = ReturnType<typeof labels<typeof schemaLabels>>
 type Generator = ReturnType<typeof schemaDialect>
 type Catalog = {
   tables: Table[]
@@ -25,6 +29,7 @@ function check(title: string, checked: boolean) {
 }
 
 function tableForm(
+  l: Messages,
   body: HTMLElement,
   db: Generator,
   existing?: { names: string[]; hasKey: boolean },
@@ -32,12 +37,12 @@ function tableForm(
   const list = el('div')
   const rows = new Map<HTMLElement, () => Column>()
   function add(first = false) {
-    const name = input('Column name', first ? 'id' : '')
-    const type = select(db.types, 'Data type')
-    const value = input('Default')
-    value.placeholder = 'None'
-    const nullable = check('Nullable', !first)
-    const primary = check('Primary key', first)
+    const name = input(l.columnName, first ? 'id' : '')
+    const type = select(db.types, l.dataType)
+    const value = input(l.defaultValue)
+    value.placeholder = l.none
+    const nullable = check(l.nullable, !first)
+    const primary = check(l.primaryKey, first)
     primary.disabled = !!existing?.hasKey
     function sync() {
       if (primary.checked) nullable.checked = false
@@ -47,12 +52,12 @@ function tableForm(
     sync()
     const row = el('div', '', 'definition')
     row.append(
-      field('Column name', name),
-      field('Data type', type),
-      field('Default', value),
-      field('Nullable', nullable),
-      field('Primary key', primary),
-      button('Remove', () => {
+      field(l.columnName, name),
+      field(l.dataType, type),
+      field(l.defaultValue, value),
+      field(l.nullable, nullable),
+      field(l.primaryKey, primary),
+      button(l.remove, () => {
         rows.delete(row)
         row.remove()
       }),
@@ -71,25 +76,21 @@ function tableForm(
   const columns = el('div')
   columns.append(
     list,
-    button('Add column', () => add().focus()),
-    el(
-      'p',
-      'Leave defaults blank to omit them. Use unquoted text, true or false for booleans, YYYY-MM-DD for dates and CURRENT_TIMESTAMP for timestamps.',
-      'null',
-    ),
+    button(l.addColumn, () => add().focus()),
+    el('p', l.defaultsHelp, 'null'),
   )
-  const mode = select(['Add columns', 'Rename column'], 'Change')
-  const from = select(existing?.names ?? [], 'Current name')
-  const to = input('New name')
+  const mode = select(['Add columns', 'Rename column'], l.change, [l.addColumns, l.renameColumn])
+  const from = select(existing?.names ?? [], l.currentName)
+  const to = input(l.newName)
   if (existing) {
     const rename = el('div')
-    rename.append(field('Current name', from), field('New name', to))
+    rename.append(field(l.currentName, from), field(l.newName, to))
     rename.hidden = true
     mode.onchange = () => {
       columns.hidden = mode.selectedIndex === 1
       rename.hidden = !columns.hidden
     }
-    body.append(field('Change', mode), rename)
+    body.append(field(l.change, mode), rename)
   }
   body.append(columns)
   return (t: Table) =>
@@ -103,6 +104,7 @@ function tableForm(
 }
 
 function viewForm(
+  l: Messages,
   body: HTMLElement,
   db: Generator,
   catalog: Catalog,
@@ -110,16 +112,10 @@ function viewForm(
   previous?: string[],
 ) {
   const sources = catalog.tables.filter((t) => !previous || t !== current)
-  const source = select(['Choose a source', ...sources.map(catalog.label)], 'Source')
+  const source = select([l.sourcePrompt, ...sources.map(catalog.label)], l.source)
   const list = el('div', '', 'projection')
-  if (previous)
-    body.append(
-      el(
-        'p',
-        'This replaces the entire view definition, including any filters and joins. Check which rows will become visible.',
-      ),
-    )
-  body.append(field('Source', source), list)
+  if (previous) body.append(el('p', l.replaceWarning))
+  body.append(field(l.source, source), list)
   let revision = 0
   let choices: HTMLInputElement[] = []
   async function load() {
@@ -128,7 +124,7 @@ function viewForm(
     choices = []
     list.replaceChildren()
     if (!t) return
-    list.append(el('span', 'Loading columns…'))
+    list.append(el('span', l.loadingColumns))
     try {
       const names = await catalog.fields(t)
       if (token !== revision) return
@@ -140,7 +136,7 @@ function viewForm(
       list.replaceChildren(...choices.map((box) => field(box.value, box)))
     } catch (reason) {
       if (token === revision)
-        list.textContent = reason instanceof Error ? reason.message : 'Cannot load columns.'
+        list.textContent = reason instanceof Error ? reason.message : l.loadFailed
     }
   }
   source.onchange = load
@@ -150,7 +146,7 @@ function viewForm(
   }
   return (t: Table) => {
     const selected = sources[source.selectedIndex - 1]
-    if (!selected) throw Error('Choose a source.')
+    if (!selected) throw Error(l.chooseSource)
     return db.view(
       t,
       selected,
@@ -170,20 +166,22 @@ export function editSchema(
 ) {
   if (ctx.signal.aborted) return
   const db = schemaDialect(ctx.config)
+  const l = labels(ctx.config, schemaLabels)
+  const heading = labels(ctx.config, sqlLabels)[action]
   const dialog = el('dialog', '', 'schema')
-  dialog.setAttribute('aria-label', action)
+  dialog.setAttribute('aria-label', heading)
   const body = el('div')
-  const alter = action === 'Alter table' || action === 'Alter view'
-  const view = action === 'Create view' || action === 'Alter view'
-  const title = view ? 'View name' : 'Table name'
+  const alter = action === 'alterTable' || action === 'alterView'
+  const view = action === 'createView' || action === 'alterView'
+  const title = view ? l.viewName : l.tableName
   const name = input(title, alter ? current?.name : '')
   name.readOnly = alter
   body.append(field(title, name))
-  if (current?.schema) body.prepend(el('strong', `Schema · ${current.schema}`))
+  if (current?.schema) body.prepend(el('strong', format(l.schema, { name: current.schema })))
   const generate =
     view && current
-      ? viewForm(body, db, catalog, current, alter ? names : undefined)
-      : tableForm(body, db, alter ? { names, hasKey } : undefined)
+      ? viewForm(l, body, db, catalog, current, alter ? names : undefined)
+      : tableForm(l, body, db, alter ? { names, hasKey } : undefined)
 
   const error = el('div', '', 'error')
   error.tabIndex = -1
@@ -191,11 +189,11 @@ export function editSchema(
   const preview = el('pre')
   preview.hidden = true
   const actions = bar()
-  const cancel = button('Cancel', () => dialog.close())
+  const cancel = button(l.cancel, () => dialog.close())
   function edit() {
     body.hidden = false
     preview.hidden = true
-    actions.replaceChildren(cancel, button('Preview SQL', review, 'primary'))
+    actions.replaceChildren(cancel, button(l.previewSql, review, 'primary'))
   }
   function review() {
     const target = { schema: current?.schema ?? '', name: name.value }
@@ -211,16 +209,16 @@ export function editSchema(
     body.hidden = true
     preview.textContent = sql
     preview.hidden = false
-    const back = button('Back to form', () => {
+    const back = button(l.backToForm, () => {
       edit()
       name.focus()
     })
     const confirm = button(
-      'Confirm change',
+      l.confirmChange,
       async () => {
         if (confirm.disabled || !dialog.open) return
         confirm.disabled = back.disabled = cancel.disabled = true
-        confirm.textContent = 'Applying…'
+        confirm.textContent = l.applying
         dialog.oncancel = (event) => event.preventDefault()
         try {
           await ctx.send({ type: 'query', sql })
@@ -250,7 +248,7 @@ export function editSchema(
     back.focus()
   }
   edit()
-  dialog.append(el('style', css), el('h3', action), body, preview, error, actions)
+  dialog.append(el('style', css), el('h3', heading), body, preview, error, actions)
   dialog.onclose = () => dialog.remove()
   ctx.root.append(dialog)
   dialog.showModal()

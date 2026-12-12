@@ -1,3 +1,6 @@
+import type { Labels } from './messages'
+
+export type { Labels, PluralForms } from './messages'
 export type Dialect = 'mariadb' | 'mysql' | 'postgresql' | 'redis' | 'valkey'
 export type Params = unknown[] | Record<string, unknown>
 export type Statement = { sql: string; params?: Params }
@@ -38,7 +41,7 @@ export interface Config {
   theme?: { mode?: 'auto' | 'light' | 'dark'; accentColor?: string; borderRadius?: string }
   cssVariables?: Record<string, string>
   locale?: string
-  labels?: Record<string, string>
+  labels?: Labels
   keepAlive?: boolean
   onEvent?: (event: string, data?: unknown) => void
   onError?: (error: Error, context: { operation: string }) => void

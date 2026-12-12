@@ -1,20 +1,30 @@
 import { grid } from '../components/grid'
-import { bar, button, type Context, el, input, loading, select } from '../core/ui'
+import { bar, button, type Context, dialog, el, input, loading, select } from '../core/ui'
+import { labels } from '../messages'
+import { consoleLabels } from '../messages/console'
 import { normalize } from '../transport'
 import type { Statement } from '../types'
 export function openConsole(ctx: Context, initial?: Statement) {
   const { main, send, run, state, config } = ctx
   if (ctx.signal.aborted) return
+  const l = labels(config, consoleLabels)
+  function parse(value: string) {
+    try {
+      return JSON.parse(value)
+    } catch {
+      throw Error(l.invalidJson)
+    }
+  }
   const kv = ['valkey', 'redis'].includes(config.dialect)
   const editor = el('textarea')
-  editor.setAttribute('aria-label', 'Editor')
+  editor.setAttribute('aria-label', l.editor)
   editor.value = initial?.sql ?? state.get('draft') ?? (kv ? '["PING"]' : 'SELECT 1')
   editor.oninput = () => state.set('draft', editor.value)
-  const params = input('Parameters (JSON)', JSON.stringify(initial?.params ?? []))
+  const params = input(l.parameters, JSON.stringify(initial?.params ?? []))
   const output = el('div', '', 'stack grow')
-  const tools = bar(el('strong', kv ? 'Command · JSON arguments' : 'SQL console'))
+  const tools = bar(el('strong', kv ? l.commandConsole : l.sqlConsole))
   const history: string[] = JSON.parse(state.get('history') ?? '[]')
-  const historyPicker = select(['History', ...history], 'History')
+  const historyPicker = select([l.history, ...history], l.history)
   historyPicker.onchange = () => {
     if (!historyPicker.selectedIndex) return
     editor.value = historyPicker.value
@@ -24,10 +34,10 @@ export function openConsole(ctx: Context, initial?: Statement) {
   const execute = () =>
     run(async () => {
       const text = editor.value.slice(editor.selectionStart, editor.selectionEnd) || editor.value
-      output.replaceChildren(loading())
+      output.replaceChildren(loading(ctx.i18n))
       const data = kv
-        ? await send({ type: 'command', args: JSON.parse(text) })
-        : await send({ type: 'query', sql: text, params: JSON.parse(params.value) })
+        ? await send({ type: 'command', args: parse(text) })
+        : await send({ type: 'query', sql: text, params: parse(params.value) })
       history.unshift(text)
       history.splice(30)
       state.set('history', JSON.stringify(history))
@@ -40,14 +50,17 @@ export function openConsole(ctx: Context, initial?: Statement) {
       }
       const { columns, rows } = normalize(data)
       const panel = el('div', '', 'stack grow')
-      const table = () => panel.replaceChildren(grid(columns, rows))
+      const table = () => {
+        panel.replaceChildren(grid(ctx.i18n, columns, rows))
+        if (!rows.length) panel.append(el('p', l.noRows))
+      }
       const controls = bar(
-        button('Table', table),
-        button('JSON', () => panel.replaceChildren(json())),
+        button(l.table, table),
+        button(l.json, () => panel.replaceChildren(json())),
       )
       if (config.features?.export !== false)
         controls.append(
-          button('Export', () =>
+          button(l.export, () =>
             run(async () => {
               ;(await import('./files')).exportDialog(ctx, columns, rows)
             }),
@@ -56,29 +69,32 @@ export function openConsole(ctx: Context, initial?: Statement) {
       table()
       output.replaceChildren(controls, panel)
     })
-  const font = select(['13', '15', '17', '19'], 'Font size')
+  const sizes = [13, 15, 17, 19]
+  const font = select(sizes.map(String), l.fontSize, sizes.map(ctx.i18n.number))
   font.onchange = () => {
     editor.style.fontSize = font.value + 'px'
     main.style.setProperty('--editor-size', font.value + 'px')
   }
-  tools.append(button('Run', execute, 'primary'), font, historyPicker)
+  tools.append(button(l.run, execute, 'primary'), font, historyPicker)
   if (!kv) tools.append(params)
   if (config.features?.snippets !== false) {
     const names = () =>
       [...state.keys()].filter((k) => k.startsWith('snippet:')).map((k) => k.slice(8))
-    const list = select(['Snippets', ...names()], 'Snippets')
+    const list = select([l.snippets, ...names()], l.snippets)
     list.onchange = () => {
       if (list.selectedIndex) editor.value = state.get('snippet:' + list.value) ?? ''
       editor.dispatchEvent(new Event('change'))
     }
     tools.append(
       list,
-      button('Save snippet', () => {
-        const name = prompt('Folder/name')
-        if (name) {
+      button(l.saveSnippet, () => {
+        const field = input(l.snippetName)
+        dialog(ctx, l.saveSnippet, field, () => {
+          const name = field.value
+          if (!name) return
           if (!names().includes(name)) list.add(new Option(name, name))
           state.set('snippet:' + name, editor.value)
-        }
+        })
       }),
     )
   }

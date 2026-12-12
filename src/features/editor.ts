@@ -2,11 +2,14 @@ import { autocompletion, completionKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { MySQL, PostgreSQL, sql } from '@codemirror/lang-sql'
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
-import { Compartment } from '@codemirror/state'
+import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers } from '@codemirror/view'
 import { button, type Context, el, select } from '../core/ui'
+import { labels } from '../messages'
+import { consoleLabels } from '../messages/console'
 export function enhance(ctx: Context, textarea: HTMLTextAreaElement, tools: HTMLElement) {
   if (!textarea.isConnected) return
+  const l = labels(ctx.config, consoleLabels)
   const host = el('section', '', 'code grow'),
     keys = new Compartment()
   const pg = ctx.config.dialect === 'postgresql'
@@ -14,7 +17,9 @@ export function enhance(ctx: Context, textarea: HTMLTextAreaElement, tools: HTML
     parent: host,
     doc: textarea.value,
     extensions: [
-      lineNumbers(),
+      EditorView.contentAttributes.of({ 'aria-label': l.editor }),
+      EditorState.phrases.of({ Completions: l.completions, close: l.close }),
+      lineNumbers({ formatNumber: ctx.i18n.number }),
       keys.of([]),
       history(),
       sql({
@@ -40,7 +45,11 @@ export function enhance(ctx: Context, textarea: HTMLTextAreaElement, tools: HTML
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter')
       textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true }))
   }
-  const bindings = select(['Default', 'Vim', 'Emacs'], 'Keybindings')
+  const bindings = select(['Default', 'Vim', 'Emacs'], l.keybindings, [
+    l.defaultBindings,
+    'Vim',
+    'Emacs',
+  ])
   bindings.onchange = () =>
     ctx.run(async () => {
       const extension =
@@ -55,12 +64,16 @@ export function enhance(ctx: Context, textarea: HTMLTextAreaElement, tools: HTML
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: textarea.value } })
   tools.append(
     bindings,
-    button('Format', () =>
+    button(l.formatSql, () =>
       ctx.run(async () => {
         const { format } = await import('sql-formatter')
-        textarea.value = format(textarea.value, {
-          language: pg ? 'postgresql' : ctx.config.dialect === 'mysql' ? 'mysql' : 'mariadb',
-        })
+        try {
+          textarea.value = format(textarea.value, {
+            language: pg ? 'postgresql' : ctx.config.dialect === 'mysql' ? 'mysql' : 'mariadb',
+          })
+        } catch {
+          throw Error(l.formatFailed)
+        }
         textarea.dispatchEvent(new Event('change'))
       }),
     ),

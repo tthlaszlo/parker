@@ -70,6 +70,8 @@ The SQL workspace and key browser load separately. The grid renders visible cell
 
 Use `theme.mode` for light, dark or system colors. Override individual tokens through `cssVariables`, including `--bg`, `--ink`, `--accent`, `--panel`, `--line` and `--radius`. Feature flags control which tools appear.
 
+Set `locale` and supply [typed labels](docs/integration.md#localization) to translate each instance independently. Parker formats counts with the browser's locale rules and uses English for missing messages.
+
 ## Development
 
 | Command         | Purpose                                           |
@@ -87,6 +89,6 @@ Install Chromium once with `pnpm exec playwright install chromium`. To use an in
 
 - Validate all five adapters against live test environments.
 - Expand visual schema editing, collection editing and keyboard navigation.
-- Extend localization and support streaming exports for larger datasets.
+- Support streaming exports for larger datasets.
 
 See [Contributing](CONTRIBUTING.md) and [Security](SECURITY.md). Parker is available under the [MIT License](LICENSE).

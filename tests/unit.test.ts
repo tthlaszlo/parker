@@ -4,6 +4,7 @@ import { schemaDialect } from '../src/dialects/schema'
 import { dialect } from '../src/dialects/sql'
 import { commands } from '../src/features/keys'
 import { xlsx } from '../src/features/xlsx'
+import { format, localize } from '../src/messages'
 import { normalize, transport } from '../src/transport'
 
 const t = { schema: 'public', name: 'items' }
@@ -155,5 +156,48 @@ describe('schema changes', () => {
     expect(() => pg.view(t, source, ['x'], ['id'])).toThrow()
     expect(pg.view(t, source, ['id', 'x'], ['id'])).toContain('CREATE OR REPLACE VIEW')
     expect(mysql.view(t, source, ['x'], ['id'])).toContain('CREATE OR REPLACE VIEW')
+  })
+})
+
+describe('localization', () => {
+  it('uses locale categories and numbers, then other or English grammar', () => {
+    const { count } = localize({
+      locale: 'ru',
+      labels: {
+        selected: { one: 'one {count}', few: 'few {count}', other: 'other {count}' },
+        exportRows: { few: 'few {count}' },
+        keys: 'total {count}',
+      },
+    })
+    expect(count('selected', 21)).toBe('one 21')
+    expect(count('selected', 22)).toBe('few 22')
+    expect(count('selected', 25)).toBe('other 25')
+    expect(count('keys', 12345)).toBe('total 12\u00a0345')
+    expect(count('exportRows', 1)).toBe('Export 1 row')
+    expect(count('exportRows', 21)).toBe('Export 21 rows')
+    expect(localize({ locale: 'fr' }).count('exportRows', 0)).toBe('Export 0 rows')
+  })
+  it('falls back for malformed and unsupported locales and missing labels', () => {
+    for (const locale of ['bad_tag', 'xx-XX', undefined]) {
+      const { l, number, locale: lang } = localize({ locale, labels: { browse: 'Explore' } })
+      expect(lang).toBe('en')
+      expect(number(1234)).toBe('1,234')
+      expect(l.browse).toBe('Explore')
+      expect(l.refresh).toBe('Refresh')
+    }
+  })
+  it('interpolates values once as literal text', () => {
+    expect(format('{field} {field} {unknown}', { field: '$&{field}' })).toBe(
+      '$&{field} $&{field} {unknown}',
+    )
+  })
+  it('uses overrides for SQL and transport errors', async () => {
+    const config = {
+      dialect: 'mysql',
+      labels: { noValues: 'Empty edit', missingQuery: 'No adapter' },
+    } as const
+    expect(() => dialect(config).write(t, 'INSERT', {})).toThrow('Empty edit')
+    const send = transport(config, new AbortController().signal)
+    await expect(send({ type: 'query', sql: 'SELECT 1' })).rejects.toThrow('No adapter')
   })
 })

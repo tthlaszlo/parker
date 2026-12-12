@@ -27,6 +27,12 @@
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow: hidden;
+  overflow-wrap: anywhere;
+}
+:where(.studio) > .bar,
+:where(.studio) > .error {
+  max-height: 35%;
+  overflow: auto;
 }
 .studio[data-mode="dark"] {
   --bg: #161b22;
@@ -91,6 +97,7 @@ aside {
 }
 
 .bar {
+  flex-shrink: 0;
   padding: 9px 12px;
   border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
@@ -113,10 +120,16 @@ select {
 }
 button {
   cursor: pointer;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  flex-shrink: 0;
+  font-weight: 500;
+}
+.list button,
+.cell button {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-weight: 500;
 }
 button:hover,
 :where(.row:hover),
@@ -137,6 +150,7 @@ button:disabled {
 }
 .list {
   overflow: auto;
+  min-height: 48px;
 }
 .list button {
   display: block;
@@ -198,7 +212,6 @@ button:disabled {
   touch-action: none;
 }
 .num {
-  width: 56px;
   padding: 0 4px;
   text-align: center;
 }
@@ -239,6 +252,8 @@ dialog .bar {
 }
 label {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 6px;
   padding: 5px;

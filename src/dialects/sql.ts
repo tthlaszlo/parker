@@ -1,3 +1,5 @@
+import { labels } from '../messages'
+import { sqlLabels } from '../messages/sql'
 import type { Config, Params, Statement } from '../types'
 export type Table = { schema: string; name: string }
 export type Filter = { column: string; op: string; value: string }
@@ -6,6 +8,7 @@ export function limit(n: number | undefined, fallback = 50) {
   return Number.isSafeInteger(n) && Number(n) > 0 ? Math.min(n as number, 100000) : fallback
 }
 export function dialect(c: Config) {
+  const l = labels(c, sqlLabels)
   const pg = c.dialect === 'postgresql',
     q = pg ? '"' : '`',
     p = c.parameters ?? { style: pg ? 'numbered' : 'qmark' }
@@ -28,7 +31,7 @@ export function dialect(c: Config) {
           case 'named':
             return ':p' + n
           case 'custom':
-            if (!p.placeholder) throw Error('Missing placeholder')
+            if (!p.placeholder) throw Error(l.missingPlaceholder)
             return p.placeholder(Number(n))
           default:
             return '?'
@@ -66,7 +69,7 @@ export function dialect(c: Config) {
     return build((b) => {
       const conditions = filters.map((f) => {
         if (!['=', '<>', '>', '<', '>=', '<=', 'LIKE', 'IS NULL', 'IS NOT NULL'].includes(f.op))
-          throw Error('Invalid operator')
+          throw Error(l.invalidOperator)
         return id(f.column) + ' ' + f.op + (f.op.startsWith('IS ') ? '' : ' ' + b(f.value))
       })
       return (
@@ -92,12 +95,12 @@ export function dialect(c: Config) {
     keys: Record<string, unknown> = {},
   ) {
     const fields = Object.keys(changes)
-    if (kind !== 'DELETE' && !fields.length) throw Error('No values supplied')
+    if (kind !== 'DELETE' && !fields.length) throw Error(l.noValues)
     if (
       kind !== 'INSERT' &&
       (!Object.keys(keys).length || Object.values(keys).some((v) => v == null))
     )
-      throw Error('A complete primary key is required')
+      throw Error(l.incompleteKey)
     return build((b) => {
       if (kind === 'INSERT')
         return (

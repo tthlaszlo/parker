@@ -1,5 +1,7 @@
 import { bar, button, type Context, dialog, el, explorer, input, loading, show } from '../core/ui'
-export const commands: Record<string, string[]> = {
+import { format, labels } from '../messages'
+import { keyLabels } from '../messages/keys'
+export const commands = {
   string: ['GET'],
   list: ['LRANGE', '0', '99'],
   hash: ['HSCAN', '0', 'COUNT', '100'],
@@ -9,9 +11,11 @@ export const commands: Record<string, string[]> = {
 }
 export async function mount(ctx: Context) {
   const { main, side, send, run, state, config } = ctx
+  const l = labels(config, keyLabels)
+  const { count } = ctx.i18n
   const cmd = (...args: string[]) => send({ type: 'command', args })
   const writable = !config.features?.readOnly
-  const pattern = input('Pattern', state.get('pattern') ?? '*')
+  const pattern = input(l.pattern, state.get('pattern') ?? '*')
   let cursor = '0',
     keys: string[] = []
   async function scan() {
@@ -31,21 +35,33 @@ export async function mount(ctx: Context) {
       folders.add(k.slice(0, pos + separator.length))
       return false
     })
-    explorer(ctx, 'Keys', leaves, state.get('key') ?? '', (name) => {
-      state.set('key', name)
-      run(() => open(name))
-    })
+    explorer(
+      ctx,
+      count('keys', leaves.length),
+      l.searchKeys,
+      leaves,
+      state.get('key') ?? '',
+      (name) => {
+        state.set('key', name)
+        run(() => open(name))
+      },
+    )
     const list = side.querySelector('.list')
     for (const folder of folders)
       list?.prepend(
-        button('▸ ' + folder, () => {
-          prefix = folder
-          draw()
-        }),
+        button(
+          '▸ ' + folder,
+          () => {
+            prefix = folder
+            draw()
+          },
+          '',
+          format(l.openPrefix, { prefix: folder }),
+        ),
       )
     if (prefix)
       list?.prepend(
-        button('All keys', () => {
+        button(l.allKeys, () => {
           prefix = ''
           draw()
         }),
@@ -53,22 +69,22 @@ export async function mount(ctx: Context) {
     side.prepend(
       bar(
         pattern,
-        button('Scan', () => {
+        button(l.scan, () => {
           state.set('pattern', pattern.value)
           state.delete('key')
           ctx.refresh()
         }),
       ),
     )
-    if (cursor !== '0') side.append(button('Load more', () => run(scan)))
+    if (cursor !== '0') side.append(button(l.loadMore, () => run(scan)))
     if (writable)
       side.append(
-        button('New string', () => {
-          const name = input('Key'),
-            value = input('Value'),
+        button(l.newString, () => {
+          const name = input(l.key),
+            value = input(l.value),
             form = bar(name, value)
-          dialog(ctx, 'Create string', form, async () => {
-            if (!(await cmd('SET', name.value, value.value, 'NX'))) throw Error('Key exists')
+          dialog(ctx, l.createString, form, async () => {
+            if (!(await cmd('SET', name.value, value.value, 'NX'))) throw Error(l.keyExists)
             state.set('key', name.value)
             ctx.refresh()
           })
@@ -76,15 +92,16 @@ export async function mount(ctx: Context) {
       )
   }
   async function open(key: string, position = '0') {
-    const pending = loading()
+    const pending = loading(ctx.i18n)
     main.replaceChildren(pending)
     const type = String(await cmd('TYPE', key))
     if (!main.contains(pending)) return
-    const spec = Object.hasOwn(commands, type) ? commands[type] : undefined
-    if (!spec) {
-      main.replaceChildren(el('p', 'Unavailable key · ' + type))
+    if (!Object.hasOwn(commands, type)) {
+      main.replaceChildren(el('p', format(l.unavailableKey, { type })))
       return
     }
+    const kind = type as keyof typeof commands
+    const spec = commands[kind]
     const args = spec.slice(1)
     if (type === 'hash' || type === 'set') args[0] = position
     if (type === 'list' || type === 'zset') {
@@ -96,48 +113,49 @@ export async function mount(ctx: Context) {
     if (!main.contains(pending)) return
     const tools = bar(
       el('strong', key),
-      el('span', type),
-      el('span', ttl === -1 ? 'No expiry' : 'TTL ' + ttl + 's'),
+      el('span', l[kind]),
+      el('span', ttl === -1 ? l.noExpiry : count('expiry', Number(ttl))),
     )
     if (writable) {
       tools.append(
-        button('TTL', () => {
-          const seconds = input('Seconds', String(ttl))
-          dialog(ctx, 'Expiry in seconds (−1 removes expiry)', seconds, async () => {
+        button(l.ttl, () => {
+          const seconds = input(l.seconds, String(ttl))
+          dialog(ctx, l.expiryTitle, seconds, async () => {
             if (seconds.value === '-1') await cmd('PERSIST', key)
             else if (/^[1-9]\d*$/.test(seconds.value)) await cmd('EXPIRE', key, seconds.value)
-            else throw Error('Use positive seconds or -1')
+            else throw Error(l.invalidExpiry)
             await open(key)
           })
         }),
-        button('Rename', () => {
-          const name = input('New key', key)
-          dialog(ctx, 'Rename', name, async () => {
-            if (!Number(await cmd('RENAMENX', key, name.value))) throw Error('Key exists')
+        button(l.rename, () => {
+          const name = input(l.newKey, key)
+          dialog(ctx, l.rename, name, async () => {
+            if (!Number(await cmd('RENAMENX', key, name.value))) throw Error(l.keyExists)
             state.set('key', name.value)
             ctx.refresh()
           })
         }),
-        button('Delete', () =>
+        button(l.delete, () =>
           dialog(
             ctx,
-            'Delete key?',
+            l.deleteKey,
             el('p', key),
             async () => {
               await cmd('DEL', key)
               state.delete('key')
               ctx.refresh()
             },
-            'Delete',
+            l.delete,
           ),
         ),
       )
       if (type === 'string')
         tools.append(
-          button('Edit', () => {
+          button(l.edit, () => {
             const box = el('textarea')
+            box.setAttribute('aria-label', l.value)
             box.value = show(value)
-            dialog(ctx, 'Edit string', box, async () => {
+            dialog(ctx, l.editString, box, async () => {
               await cmd('SET', key, box.value, 'XX', 'KEEPTTL')
               await open(key)
             })
@@ -145,19 +163,19 @@ export async function mount(ctx: Context) {
         )
       else
         tools.append(
-          button('Add entry', () => {
+          button(l.addEntry, () => {
             const fields: Record<string, string[]> = {
-              list: ['RPUSH', 'Value'],
-              hash: ['HSET', 'Field', 'Value'],
-              set: ['SADD', 'Member'],
-              zset: ['ZADD', 'Score', 'Member'],
-              stream: ['XADD', 'Field', 'Value'],
+              list: ['RPUSH', l.value],
+              hash: ['HSET', l.field, l.value],
+              set: ['SADD', l.member],
+              zset: ['ZADD', l.score, l.member],
+              stream: ['XADD', l.field, l.value],
             }
             const [command, ...labels] = fields[type],
               form = el('div'),
-              boxes = labels.map((l) => input(l))
+              boxes = labels.map((title) => input(title))
             form.append(...boxes)
-            dialog(ctx, 'Add ' + type + ' entry', form, async () => {
+            dialog(ctx, format(l.entryTitle, { type: l[kind] }), form, async () => {
               await cmd(
                 command,
                 key,
@@ -184,14 +202,14 @@ export async function mount(ctx: Context) {
             : value.length === (type === 'zset' ? 200 : 100)
               ? String(Number(position) + 100)
               : '0'
-      const controls = bar(el('small', 'Batch · ' + position))
-      if (position !== '0') controls.append(button('First batch', () => run(() => open(key))))
-      if (next !== '0') controls.append(button('Next batch', () => run(() => open(key, next))))
+      const controls = bar(el('small', format(l.batch, { cursor: position })))
+      if (position !== '0') controls.append(button(l.firstBatch, () => run(() => open(key))))
+      if (next !== '0') controls.append(button(l.nextBatch, () => run(() => open(key, next))))
       main.append(controls)
     }
   }
   await scan()
   const active = state.get('key') ?? keys[0]
   if (active !== undefined) await open(active)
-  else main.replaceChildren(el('p', 'No keys in this batch'))
+  else main.replaceChildren(el('p', l.noKeys))
 }
