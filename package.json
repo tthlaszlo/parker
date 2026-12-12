@@ -26,6 +26,7 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "test": "vitest run tests/unit.test.ts",
+    "test:keys": "PARKER_KEYS_TEST=1 playwright test --workers=1",
     "test:sql": "PARKER_SQL_TEST=1 playwright test --workers=1",
     "test:e2e": "pnpm build && playwright test",
     "size": "node tests/size.mjs",
