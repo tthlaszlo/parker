@@ -28,6 +28,7 @@ export function sample() {
   }
   const schemas = Object.fromEntries(Object.entries(tables).map(([k, v]) => [k, Object.keys(v[0])]))
   function execute(sql: string, params: Params = []): Row[] {
+    if (/^(CREATE|ALTER) /i.test(sql)) throw Error('Sample mode supports schema previews only.')
     const args = Object.values(params)
     if (
       /FROM (pg_indexes|pg_constraint|information_schema.statistics|information_schema.key_column_usage)/.test(

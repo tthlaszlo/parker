@@ -14,6 +14,7 @@ import {
 import { dialect, type Filter, limit, type Sort, type Table } from '../dialects/sql'
 import { normalize } from '../transport'
 import type { Statement } from '../types'
+import type { SchemaAction } from './schema'
 export async function mount(ctx: Context) {
   const { main, side, config: c, run, send, state } = ctx
   const db = dialect(c),
@@ -79,30 +80,42 @@ export async function mount(ctx: Context) {
         ctx.refresh()
       }),
     )
-  const ddl =
-    !flags?.readOnly &&
-    !flags?.schemaReadOnly &&
-    flags?.schemaEditor !== false &&
-    flags?.console !== false
+  const ddl = !flags?.readOnly && !flags?.schemaReadOnly && flags?.schemaEditor !== false
   const open = (statement: Statement) =>
     run(async () => {
       ;(await import('./console')).openConsole(ctx, statement)
     })
-  if (ddl)
-    side.append(
-      button('Create table', () =>
-        open({ sql: 'CREATE TABLE new_table (id INTEGER PRIMARY KEY, name VARCHAR(255))' }),
-      ),
+  const loadColumns = (table: Table) =>
+    all((n) => db.columns(table, n), limit(c.batchSizes?.columns, 250))
+  const schemaButton = (action: SchemaAction) =>
+    button(action, () =>
+      run(async () => {
+        const { editSchema } = await import('./schema')
+        editSchema(
+          ctx,
+          action,
+          {
+            tables,
+            label,
+            fields: async (source) =>
+              source === t ? fields : (await loadColumns(source)).map((row) => String(row[0])),
+          },
+          t,
+          fields,
+          keys.length > 0,
+        )
+      }),
     )
+  const meta = t ? await loadColumns(t) : []
+  if (!main.querySelector('.loading')) return
+  const fields = meta.map((r) => String(r[0])),
+    keys = meta.filter((r) => Number(r[4]) === 1).map((r) => String(r[0]))
+  if (ddl) side.append(schemaButton('Create table'))
   if (!t) {
     main.replaceChildren(el('p', 'No tables found.'))
     return
   }
   state.set('table', label(t))
-  const meta = await all((n) => db.columns(t, n), limit(c.batchSizes?.columns, 250))
-  if (!main.querySelector('.loading')) return
-  const fields = meta.map((r) => String(r[0])),
-    keys = meta.filter((r) => Number(r[4]) === 1).map((r) => String(r[0]))
   if (!fields.length) throw Error('No visible columns')
   state.set(
     'schema',
@@ -258,12 +271,8 @@ export async function mount(ctx: Context) {
       }
       if (ddl)
         tools.append(
-          button('Alter table', () =>
-            open({ sql: 'ALTER TABLE ' + db.table(t) + ' ADD COLUMN new_column VARCHAR(255)' }),
-          ),
-          button('Create view', () =>
-            open({ sql: 'CREATE VIEW new_view AS SELECT * FROM ' + db.table(t) }),
-          ),
+          schemaButton(t.view ? 'Alter view' : 'Alter table'),
+          schemaButton('Create view'),
         )
       main.replaceChildren(
         tools,

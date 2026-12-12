@@ -1,0 +1,138 @@
+import { expect, test } from '@playwright/test'
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByText('Structure', { exact: true })).toBeVisible()
+})
+
+test('previews without a console, cancels and preserves the form on failure', async ({ page }) => {
+  let writes = 0
+  let matches = false
+  let expected = ''
+  await page.route('**/schema-test', async (route) => {
+    const { sql } = route.request().postDataJSON()
+    if (sql.includes('information_schema.tables'))
+      return route.fulfill({ json: { ok: true, result: [] } })
+    writes++
+    matches = sql === expected
+    await route.fulfill({ json: { ok: false, error: { message: 'Fixture declined change' } } })
+  })
+  await page.locator('parker-studio').evaluate((node) => {
+    Object.assign(node, {
+      config: { dialect: 'postgresql', endpoint: '/schema-test', features: { console: false } },
+    })
+  })
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(page.getByText('No tables found.')).toBeVisible()
+  await click('Create table')
+  await dialog.getByLabel('Table name').fill('notes')
+  await click('Preview SQL')
+  await expect(dialog.locator('pre')).toContainText('CREATE TABLE "notes"')
+  await click('Cancel')
+  await expect(dialog).toHaveCount(0)
+  expect(writes).toBe(0)
+  await click('Create table')
+  await dialog.getByLabel('Table name').fill('notes')
+  await dialog.getByLabel('Default').fill('oops')
+  await click('Preview SQL')
+  await expect(dialog.getByRole('alert')).toContainText('Invalid default')
+  await expect(dialog.getByLabel('Default')).toHaveValue('oops')
+  await dialog.getByLabel('Default').fill('12')
+  await click('Preview SQL')
+  await click('Back to form')
+  await dialog.getByLabel('Column name').fill('a"<b>')
+  await click('Preview SQL')
+  await expect(dialog.locator('pre')).toContainText('"a""<b>" INTEGER NOT NULL DEFAULT 12')
+  await expect(dialog.locator('pre b')).toHaveCount(0)
+  expected = (await dialog.locator('pre').textContent()) ?? ''
+  expect(writes).toBe(0)
+  await click('Confirm change')
+  await expect(dialog.getByRole('alert')).toContainText('Fixture declined change')
+  await expect(dialog.getByLabel('Column name')).toHaveValue('a"<b>')
+  await expect(dialog.getByLabel('Default')).toHaveValue('12')
+  await expect(dialog.getByLabel('Primary key')).toBeChecked()
+  await expect(dialog.getByRole('button', { name: 'Confirm change' })).toHaveCount(0)
+  await click('Cancel')
+  expect(matches).toBe(true)
+  expect(writes).toBe(1)
+})
+
+test('hides schema actions under all three restrictions', async ({ page }) => {
+  for (const features of [{ readOnly: true }, { schemaReadOnly: true }, { schemaEditor: false }]) {
+    await page.locator('parker-studio').evaluate((node, flags) => {
+      Object.assign(node, {
+        config: { ...document.querySelector('parker-studio')?.config, features: flags },
+      })
+    }, features)
+    await page.getByText('Structure', { exact: true }).click()
+    await expect(page.getByText('Primary key')).toBeVisible()
+    await expect(page.getByRole('button', { name: /^(Create|Alter) (table|view)$/ })).toHaveCount(0)
+  }
+})
+
+test('blocks a second submission and ignores late writes after switching connections', async ({
+  page,
+}) => {
+  const studio = page.locator('parker-studio')
+  await studio.evaluate((node) => {
+    const element = node as HTMLElement
+    Object.assign(node, {
+      config: {
+        dialect: 'mysql',
+        databaseId: 'original',
+        queryFn: async (sql: string, _: unknown, { signal }: { signal: AbortSignal }) => {
+          if (sql.includes('information_schema.tables')) return []
+          element.dataset.writes = String(Number(element.dataset.writes ?? 0) + 1)
+          await new Promise<void>((resolve) =>
+            signal.addEventListener('abort', () => {
+              element.dataset.aborted = 'true'
+              resolve()
+            }),
+          )
+          return []
+        },
+        onEvent: (event: string) => {
+          if (event === 'saved') element.dataset.saved = 'true'
+        },
+      },
+    })
+  })
+  await page.getByText('No tables found.').waitFor()
+  await page.getByText('Create table').click()
+  await page.getByLabel('Table name').fill('notes')
+  await page.getByText('Preview SQL').click()
+  await page.getByText('Confirm change').click()
+  await expect(page.getByText('Applying…')).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await studio.evaluate((node) => {
+    Object.assign(node, {
+      config: { dialect: 'redis', databaseId: 'other', commandFn: async () => ['0', []] },
+    })
+  })
+  await expect(page.getByText('No keys in this batch')).toBeVisible()
+  await expect(studio).toHaveAttribute('data-writes', '1')
+  await expect(studio).toHaveAttribute('data-aborted', 'true')
+  await expect(studio).not.toHaveAttribute('data-saved')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('supports keyboard review and dismissal in a narrow dark workspace', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 720 })
+  await page.getByLabel('Theme', { exact: true }).selectOption('dark')
+  await expect(page.locator('.studio')).toHaveAttribute('data-mode', 'dark')
+  const launch = page.getByRole('button', { name: 'Create table' })
+  await launch.press('Enter')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('Table name')).toBeFocused()
+  await page.keyboard.type('notes')
+  await dialog.getByRole('button', { name: 'Preview SQL' }).press('Enter')
+  await expect(dialog.getByText('Back to form')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(dialog.getByLabel('Table name')).toBeFocused()
+  await expect(dialog.getByLabel('Table name')).toHaveValue('notes')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(launch).toBeFocused()
+})

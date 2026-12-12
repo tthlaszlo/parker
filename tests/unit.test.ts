@@ -1,5 +1,6 @@
 import { strFromU8, unzipSync } from 'fflate'
 import { describe, expect, it, vi } from 'vitest'
+import { schemaDialect } from '../src/dialects/schema'
 import { dialect } from '../src/dialects/sql'
 import { commands } from '../src/features/keys'
 import { xlsx } from '../src/features/xlsx'
@@ -96,4 +97,63 @@ it('writes text cells into an XLSX archive', async () => {
   expect(
     strFromU8(unzipSync(new Uint8Array(await blob.arrayBuffer()))['xl/worksheets/sheet1.xml']),
   ).toContain('a&amp;b')
+})
+
+describe('schema changes', () => {
+  const pg = schemaDialect({ dialect: 'postgresql' })
+  const mysql = schemaDialect({ dialect: 'mysql' })
+  const id = { name: 'id', primary: true, nullable: false, type: 'INTEGER', defaultValue: '' }
+  it('quotes identifiers and literal defaults and builds a single composite key', () => {
+    expect(
+      pg.columns({ schema: 'my"space', name: 'order' }, [
+        id,
+        { ...id, name: 'item"', type: 'BIGINT', defaultValue: '9007199254740993' },
+        {
+          ...id,
+          name: 'title',
+          primary: false,
+          nullable: true,
+          type: 'TEXT',
+          defaultValue: "O'Brien",
+        },
+      ]),
+    ).toBe(`CREATE TABLE "my""space"."order" (
+  "id" INTEGER NOT NULL,
+  "item""" BIGINT NOT NULL DEFAULT 9007199254740993,
+  "title" TEXT NULL DEFAULT 'O''Brien',
+  PRIMARY KEY ("id", "item""")
+)`)
+    expect(mysql.columns({ schema: '', name: 'a`b' }, [id])).toContain('CREATE TABLE `a``b`')
+    expect(mysql.columns(t, [id], { names: [], hasKey: false })).toContain('ADD PRIMARY KEY (`id`)')
+  })
+  it('rejects invalid names, duplicate columns, unsupported types and unsafe defaults', () => {
+    for (const change of [
+      { name: ' ' },
+      { name: 'a\0b' },
+      { name: 'é'.repeat(32) },
+      { type: 'DATETIME' },
+      { type: 'INTEGER, other INTEGER' },
+      { defaultValue: '2147483648' },
+      { defaultValue: '0, other INTEGER' },
+      { nullable: true },
+      { type: 'BOOLEAN', defaultValue: '1' },
+      { type: 'DATE', defaultValue: '2025-02-29' },
+      { type: 'TEXT', defaultValue: "a\\'b" },
+    ])
+      expect(() => pg.columns(t, [{ ...id, ...change }])).toThrow()
+    expect(() => pg.columns(t, [])).toThrow()
+    expect(() => mysql.columns(t, [id, { ...id, name: 'ID' }])).toThrow()
+    expect(() => mysql.columns(t, [{ ...id, type: 'TEXT' }])).toThrow()
+    expect(() => mysql.columns(t, [{ ...id, type: 'UUID' }])).toThrow()
+    expect(() => mysql.columns(t, [id], { names: ['n'], hasKey: true })).toThrow()
+    expect(() => pg.rename(t, ['x', 'y'], 'x', 'y')).toThrow()
+  })
+  it('validates view projections and chooses the replacement syntax', () => {
+    const source = { ...t, name: 'source' }
+    expect(() => pg.view(t, source, [])).toThrow()
+    expect(() => pg.view(t, t, ['id'])).toThrow()
+    expect(() => pg.view(t, source, ['x'], ['id'])).toThrow()
+    expect(pg.view(t, source, ['id', 'x'], ['id'])).toContain('CREATE OR REPLACE VIEW')
+    expect(mysql.view(t, source, ['x'], ['id'])).toContain('CREATE OR REPLACE VIEW')
+  })
 })

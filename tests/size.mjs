@@ -16,12 +16,18 @@ function check(name, bytes, budget) {
   console.log(name, bytes, 'gzip bytes')
   if (bytes > budget) throw Error(name + ' exceeds ' + budget)
 }
+// Shared modules can give dynamic entries hashed manifest keys.
+function chunk(name) {
+  const key = Object.keys(manifest).find((k) => manifest[k].name === name)
+  if (!key) throw Error(`Missing chunk: ${name}`)
+  return key
+}
 const core = size('src/index.ts')
-const grid = size(Object.keys(manifest).find((k) => manifest[k].name === 'grid'))
-const sql = size('src/features/tables.ts')
+const grid = size(chunk('grid'))
+const sql = size(chunk('tables'))
 check('Core', core, 30000)
 check('Grid', grid, 25000)
 check('SQL', sql, 15000)
 check('Initial SQL view', core + grid + sql, 70000)
-for (const name of ['console', 'keys', 'editor', 'files', 'xlsx'])
-  if (seen.has('src/features/' + name + '.ts')) throw Error('Eager module: ' + name)
+for (const name of ['schema', 'console', 'keys', 'editor', 'files', 'xlsx'])
+  if (seen.has(chunk(name))) throw Error(`Eager module: ${name}`)

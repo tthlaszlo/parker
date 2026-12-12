@@ -142,6 +142,18 @@ Use the built module on the client. All bindings below assume the module has loa
 - **Angular** · Enable `CUSTOM_ELEMENTS_SCHEMA` and use `<parker-studio [config]="config"></parker-studio>`.
 - **Svelte** · Use `<parker-studio bind:this={studio}></parker-studio>` and assign `studio.config = config` on mount.
 
+## Visual schema editor
+
+Select **Create table** in the sidebar. Parker uses the selected object's schema or the connection default in an empty catalog. In **Structure**, choose **Alter table** to add columns or rename one existing column. Mark multiple columns as primary to define a composite key. Key columns cannot be nullable. Adding a key is available only on a table without one.
+
+Choose a type from the dialect's list. Leave a default empty to omit it. Use signed integers, decimals with up to ten whole digits and two fractional digits, true or false, ISO dates, UUIDs or unquoted text as appropriate. Timestamp and datetime defaults accept CURRENT_TIMESTAMP. For MySQL and MariaDB, use VARCHAR for text keys and text defaults. Parker validates defaults and quotes text directly in the definition because these statements cannot bind stored defaults. Backslashes and control characters are unsupported in text defaults. Arbitrary expressions are unavailable.
+
+**Create view** and **Alter view** build a projection of selected columns from one table or view. Changing sources reads column metadata. Replacing a view discards its previous query, including any joins and filters. Check access to the resulting rows before confirming. For PostgreSQL, keep existing column names, order and types. Only append new columns. The server checks type compatibility, permissions and constraints on existing data.
+
+**Preview SQL** shows the statement as text. Go back to edit it or cancel without writing. **Confirm change** sends that statement once through the existing query transport. Errors leave the form open with its values intact. After success Parker reloads the catalog and column metadata, clears filters for the target and selects it. If a response is lost, check the database before submitting another change.
+
+The editor loads on demand and works with `features.console: false`. Hide it with `features.schemaEditor: false`, `features.schemaReadOnly: true` or `features.readOnly: true`. Disabling the editor alone leaves any enabled SQL console available.
+
 ## Controls and limits
 
 - Set `features.readOnly` to hide mutations and the console. `schemaReadOnly` retains row editing and hides schema operations and unrestricted console access. Enforce all permissions on the server.
