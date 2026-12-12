@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { schemaDialect } from '../src/dialects/schema'
 import { dialect } from '../src/dialects/sql'
 import { commands } from '../src/features/keys'
+import { streamExport } from '../src/features/stream'
 import { xlsx } from '../src/features/xlsx'
 import { format, localize } from '../src/messages'
 import { normalize, transport } from '../src/transport'
@@ -94,7 +95,7 @@ it('builds versioned HTTP requests and reports errors', async () => {
   }
 })
 it('writes text cells into an XLSX archive', async () => {
-  const blob = await xlsx([['name'], ['a&b']])
+  const blob = await xlsx(['name'], [[['a&b']]], new AbortController().signal)
   expect(
     strFromU8(unzipSync(new Uint8Array(await blob.arrayBuffer()))['xl/worksheets/sheet1.xml']),
   ).toContain('a&amp;b')
@@ -199,5 +200,66 @@ describe('localization', () => {
     expect(() => dialect(config).write(t, 'INSERT', {})).toThrow('Empty edit')
     const send = transport(config, new AbortController().signal)
     await expect(send({ type: 'query', sql: 'SELECT 1' })).rejects.toThrow('No adapter')
+  })
+})
+
+describe('export limits and failures', () => {
+  it('counts escaped worksheet bytes and stops before requesting another batch', async () => {
+    let extra = false
+    function* batches() {
+      yield Array.from({ length: 60 }, () => ['&'.repeat(30000)])
+      extra = true
+    }
+    await expect(xlsx(['note'], batches(), new AbortController().signal)).rejects.toThrow('8 MiB')
+    expect(extra).toBe(false)
+  })
+
+  it('stops a failed write without reading ahead or closing a partial file', async () => {
+    let extra = false
+    async function* batches() {
+      yield [['first']]
+      extra = true
+    }
+    const close = vi.fn()
+    let writes = 0
+    const sink = new WritableStream<Uint8Array>({
+      write() {
+        if (++writes === 2) throw Error('Destination full')
+      },
+      close,
+    })
+    await expect(
+      streamExport(
+        'JSON',
+        ['note'],
+        batches(),
+        new AbortController().signal,
+        'Limit',
+        async () => sink,
+      ),
+    ).rejects.toThrow('Destination full')
+    expect(writes).toBe(2)
+    expect(close).not.toHaveBeenCalled()
+    expect(extra).toBe(false)
+    expect(sink.locked).toBe(false)
+  })
+
+  it('caps the fallback by UTF-8 bytes before publishing a download', async () => {
+    vi.stubGlobal('window', {})
+    let requests = 0
+    async function* batches() {
+      for (let i = 0; i < 10; i++) {
+        requests++
+        yield [['é'.repeat(1024 * 1024)]]
+      }
+    }
+    try {
+      await expect(
+        streamExport('JSON', ['note'], batches(), new AbortController().signal, 'Limit'),
+      ).rejects.toThrow('Limit')
+      expect(requests).toBe(8)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

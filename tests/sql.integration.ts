@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { expect, test } from '@playwright/test'
 import mysql from 'mysql2/promise'
@@ -192,6 +193,18 @@ for (const engine of Object.keys(images) as Engine[]) {
       await page.getByPlaceholder('Value').fill('1')
       await click('Apply')
       await expect(cells).toContainText(['beta', 'alpha'])
+      await page.evaluate(() => {
+        Object.defineProperty(window, 'showSaveFilePicker', { value: undefined })
+      })
+      await click('Export')
+      await page.getByLabel('Scope').selectOption('All filtered rows')
+      await page.getByLabel('Format', { exact: true }).selectOption('JSON')
+      const saved = page.waitForEvent('download')
+      await click('Download')
+      const file = await saved
+      const exported = JSON.parse(await readFile(await file.path(), 'utf8'))
+      expect(exported.columns).toEqual(['group_id', 'item', 'note', 'amount'])
+      expect(exported.rows.map((row: unknown[]) => row[2])).toEqual(['beta', 'alpha'])
       await click('Refresh')
       await expect(cells).toContainText(['alpha', 'beta'])
       const select = (i: number) => page.getByLabel('Select row ' + i).check()

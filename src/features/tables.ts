@@ -14,7 +14,7 @@ import {
 import { dialect, type Filter, limit, type Sort, type Table } from '../dialects/sql'
 import { format, labels } from '../messages'
 import { sqlLabels } from '../messages/sql'
-import { normalize } from '../transport'
+import { normalize, transport } from '../transport'
 import type { Statement } from '../types'
 import type { SchemaAction } from './schema'
 export async function mount(ctx: Context) {
@@ -365,27 +365,29 @@ export async function mount(ctx: Context) {
     if (editable) top.append(button(l.addRecord, () => edit(), 'primary'))
     if (!flags?.readOnly && !flags?.schemaReadOnly && flags?.console !== false)
       top.append(button(l.openSql, () => open(statement)))
+    const indexes = visible.map((n) => columns.indexOf(n))
+    const displayed = data.map((row) => indexes.map((i) => row[i]))
     if (flags?.export !== false)
       top.append(
         button(l.export, () =>
           run(async () => {
+            const conditions = filters
+            const ordering = order.map((item) => ({ ...item }))
+            const current = selected.size ? displayed.filter((_, i) => selected.has(i)) : displayed
             ;(await import('./files')).exportDialog(
               ctx,
               visible,
-              (selected.size ? [...selected].map((i) => data[i]) : data).map((row) =>
-                indexes.map((i) => row[i]),
-              ),
-              async (signal, progress) => {
-                const allRows: unknown[][] = []
-                for (;;) {
-                  signal.throwIfAborted()
-                  const batch = await query(
-                    db.read(t, names, filters, order, allRows.length, 500),
-                    names,
-                  )
-                  allRows.push(...batch.rows.map((row) => indexes.map((i) => row[i])))
-                  progress(allRows.length)
-                  if (batch.rows.length < 500) return allRows
+              current,
+              async function* (signal) {
+                const request = transport(c, signal)
+                for (let start = 0; ; start += 500) {
+                  const statement = db.read(t, visible, conditions, ordering, start, 500)
+                  const result = await request({ type: 'query', ...statement })
+                  const batch = normalize(result, visible)
+                  const positions = visible.map((name) => batch.columns.indexOf(name))
+                  if (batch.rows.length && positions.includes(-1)) throw Error(l.noColumns)
+                  if (batch.rows.length) yield batch.rows.map((row) => positions.map((i) => row[i]))
+                  if (batch.rows.length < 500) return
                 }
               },
             )
@@ -402,32 +404,26 @@ export async function mount(ctx: Context) {
           }),
         ),
       )
-    const indexes = visible.map((n) => columns.indexOf(n))
-    const view = grid(
-      ctx.i18n,
-      visible,
-      data.map((r) => indexes.map((i) => r[i])),
-      {
-        types: visible.map((n) => String(meta[fields.indexOf(n)]?.[1] ?? '')),
-        edit: (i) => edit(i),
-        selected,
-        select: (i, on) => {
-          if (on) selected.add(i)
-          else selected.delete(i)
-          selection()
-          actions.hidden = !selected.size
-        },
-        sort: (i) => {
-          const column = visible[i],
-            existing = sort.find((s) => s.column === column)
-          if (existing?.desc) sort = sort.filter((s) => s !== existing)
-          else if (existing) existing.desc = true
-          else sort.push({ column, desc: false })
-          offset = 0
-          run(render)
-        },
+    const view = grid(ctx.i18n, visible, displayed, {
+      types: visible.map((n) => String(meta[fields.indexOf(n)]?.[1] ?? '')),
+      edit: (i) => edit(i),
+      selected,
+      select: (i, on) => {
+        if (on) selected.add(i)
+        else selected.delete(i)
+        selection()
+        actions.hidden = !selected.size
       },
-    )
+      sort: (i) => {
+        const column = visible[i],
+          existing = sort.find((s) => s.column === column)
+        if (existing?.desc) sort = sort.filter((s) => s !== existing)
+        else if (existing) existing.desc = true
+        else sort.push({ column, desc: false })
+        offset = 0
+        run(render)
+      },
+    })
     if (sort.length) {
       const columns = sort.map((s) => s.column + (s.desc ? ' ↓' : ' ↑')).join(', ')
       top.append(

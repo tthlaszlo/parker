@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Streamed CSV and JSON exports in batches with progress and cancellation. Limited XLSX worksheets to 8 MiB of uncompressed XML.
 - Added per-instance translations, localized counts and plural forms across the interface.
 - Added visual table and view forms with SQL previews and explicit confirmation.
 - Added the Parker custom element, sample playground and typed transport API.
