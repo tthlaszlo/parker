@@ -20,3 +20,15 @@ mysql2 and pg clients provide parameter binding, precise decimals and a dedicate
 transaction connection. They add zero bytes to Parker's browser bundle.
 A foreign key blocks the second delete so the suite can verify rollback by rereading
 both rows. The normal check runs without Docker.
+
+## Key workspace integration
+
+Run `pnpm test:keys` with Docker and Chromium, or select `-g redis` or
+`-g valkey`. The test host uses the RESP2 CLI inside a network-disabled
+Redis 7.4 or Valkey 8.1 Alpine container. No external address or client library
+is needed. The test removes the container and anonymous volumes on exit.
+
+Each collection has 680 synthetic values. The host forwards collection cursors
+unchanged and replays one filtered SCAN response across three batches to force
+an empty intermediate page and a duplicate key. String checks compare absolute
+expiry timestamps and verify both keys after a rename collision.
