@@ -340,6 +340,17 @@ describe('field editor data', () => {
     ])
     expect(field.choices).toEqual(["Owner's", 'A,B', ''])
     if (!field.reference) throw Error()
+    const related = dialect({ dialect: 'postgresql' }).related(field.reference, "O'Brien")
+    expect(related.sql).toBe('SELECT * FROM "s"."t""x" WHERE "i""d" = $1 LIMIT 1')
+    expect(related.params).toEqual(["O'Brien"])
+    for (const dialectName of ['mysql', 'mariadb'] as const) {
+      const query = dialect({ dialect: dialectName }).related(
+        { ...field.reference, key: 'team`id' },
+        0,
+      )
+      expect(query.sql).toContain('WHERE `team``id` = ? LIMIT 1')
+      expect(query.params).toEqual([0])
+    }
     const lookup = dialect({ dialect: 'postgresql' }).lookup(
       field.reference,
       'na"me',

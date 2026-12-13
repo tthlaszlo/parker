@@ -1,6 +1,8 @@
 import { grid, gridLoader } from '../components/grid'
+import { relatedRow } from '../components/related-row'
 import { decorate, tool } from '../core/icons'
 import { bar, button, type Context, dialog, el, input, loading, select, show } from '../core/ui'
+import { fieldFromColumn } from '../dialects/fields'
 import { dialect, type Filter, limit, type Sort, type Table } from '../dialects/sql'
 import { format, labels } from '../messages'
 import { sqlLabels } from '../messages/sql'
@@ -699,6 +701,19 @@ export async function mount(workspace: Context) {
       top.append(tool('refresh', l.refresh, ctx.refresh))
       const view = grid(ctx.i18n, visible, displayed, {
         keys,
+        references: visible.map((name) => fieldFromColumn(meta[fields.indexOf(name)]).reference),
+        preview(request) {
+          const { target, value, signal } = request
+          const send = transport(c, AbortSignal.any([ctx.signal, signal]))
+          return relatedRow(
+            ctx.i18n,
+            request,
+            () => send({ type: 'query', ...db.related(target, value) }),
+            tables.some((row) => row.schema === target.schema && row.name === target.name)
+              ? () => open(label(target))
+              : undefined,
+          )
+        },
         sortOrder: sort,
         compact: state.get('compact') === 'true',
         types: visible.map((n) => String(meta[fields.indexOf(n)]?.[1] ?? '')),

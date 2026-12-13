@@ -1,11 +1,15 @@
 import { icon } from '../core/icons'
 import { button, el, show } from '../core/ui'
+import type { Reference } from '../dialects/fields'
 import { format, type Localization } from '../messages'
+import type { RelatedRow } from './related-row'
 export function grid(
   { l, number }: Localization,
   columns: string[],
   rows: unknown[][],
   options: {
+    references?: (Reference | undefined)[]
+    preview?: (request: RelatedRow) => HTMLElement
     keys?: string[]
     compact?: boolean
     sortOrder?: { column: string; desc: boolean }[]
@@ -19,7 +23,16 @@ export function grid(
   const view = el('div', '', 'viewport'),
     plane = el('div', '', 'plane'),
     widths = columns.map((name, i) =>
-      Math.min(320, Math.max(140, 46 + name.length * 8 + (options.types?.[i]?.length ?? 0) * 7)),
+      Math.min(
+        320,
+        Math.max(
+          140,
+          46 +
+            (options.references?.[i] ? 20 : 0) +
+            name.length * 8 +
+            (options.types?.[i]?.length ?? 0) * 7,
+        ),
+      ),
     ),
     gutter = 48,
     height = options.compact ? 28 : 36
@@ -27,18 +40,58 @@ export function grid(
   view.setAttribute('role', 'grid')
   view.setAttribute('aria-label', l.grid)
   view.tabIndex = 0
+  const lines = el('div')
+  lines.style.display = 'contents'
+  const detail = el('div', '', 'detail')
+  plane.append(lines, detail)
   view.append(plane)
-  function paint() {
-    const top = Math.max(0, Math.floor(view.scrollTop / height) - 3),
+  let expanded: { row: number; column: number; controller: AbortController } | undefined
+  function close() {
+    const previous = expanded
+    expanded?.controller.abort()
+    expanded = undefined
+    detail.replaceChildren()
+    paint(previous)
+  }
+  function toggle(row: number, column: number, target: Reference) {
+    if (expanded?.row === row && expanded.column === column) return close()
+    if (!options.preview) return
+    expanded?.controller.abort()
+    const controller = new AbortController()
+    expanded = { row, column, controller }
+    const panel = options.preview({
+      source: columns[column],
+      value: rows[row][column],
+      target,
+      signal: controller.signal,
+      close,
+    })
+    detail.replaceChildren(panel)
+    paint()
+    panel.querySelector('button')?.focus({ preventScroll: true })
+    detail.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+  function paint(restore?: { row: number; column: number }) {
+    let focus: HTMLElement = view
+    const extra = expanded ? 146 : 0
+    const start = expanded ? (expanded.row + 2) * height : 0
+    if (expanded) {
+      detail.style.top = start + 'px'
+      detail.style.setProperty('--preview-height', extra + 'px')
+      detail.style.setProperty('--width', view.clientWidth + 'px')
+    }
+    const scroll = view.scrollTop - Math.min(extra, Math.max(0, view.scrollTop - start))
+    const top = Math.max(0, Math.floor(scroll / height) - 3),
       end = Math.min(rows.length, top + Math.ceil(view.clientHeight / height) + 8)
-    plane.style.height = (rows.length + 1) * height + 'px'
+    plane.style.height = (rows.length + 1) * height + extra + 'px'
     plane.style.width = widths.reduce((a, b) => a + b, gutter) + 'px'
     const result = document.createDocumentFragment()
     function row(i: number) {
       const header = i === -1,
         r = el('div', '', 'row' + (header ? ' header' : ''))
       r.setAttribute('role', 'row')
-      if (!header) r.style.top = (i + 1) * height + 'px'
+      if (!header)
+        r.style.top = (i + 1) * height + (expanded && i > expanded.row ? extra : 0) + 'px'
       const rowNumber = header ? '#' : number(i + 1)
       const start = el('span', options.select ? '' : rowNumber, 'num')
       start.style.width = gutter + 'px'
@@ -79,6 +132,7 @@ export function grid(
         cell.style.left = x - width + 'px'
         cell.style.width = width + 'px'
         cell.setAttribute('role', header ? 'columnheader' : 'gridcell')
+        const target = options.references?.[j]
         if (header) {
           const name = options.sort
             ? button(String(value), () => options.sort?.(j))
@@ -98,6 +152,17 @@ export function grid(
             key.setAttribute('aria-label', l.primaryKey)
             cell.append(key)
           }
+          if (target) {
+            const link = icon('link')
+            link.classList.add('foreign')
+            link.removeAttribute('aria-hidden')
+            link.setAttribute('role', 'img')
+            cell.title = format(l.foreignKey, {
+              target: [target.schema, target.name, target.key].join('.'),
+            })
+            link.setAttribute('aria-label', cell.title)
+            cell.append(link)
+          }
           const order = options.sortOrder?.find((s) => s.column === columns[j])
           if (order) cell.setAttribute('aria-sort', order.desc ? 'descending' : 'ascending')
           cell.append(name, el('small', options.types?.[j] ?? ''), handle)
@@ -105,6 +170,19 @@ export function grid(
           const text = value === null ? l.nullValue : show(value)
           cell.textContent = text.slice(0, 500)
           cell.title = text.slice(0, 1000)
+          if (target && value != null && options.preview) {
+            const label = format(l.showRelated, { table: target.name, row: rowNumber })
+            const trigger = button('', () => toggle(i, j, target), 'resolve', label)
+            trigger.title = label
+            trigger.setAttribute(
+              'aria-expanded',
+              String(expanded?.row === i && expanded.column === j),
+            )
+            trigger.append(icon('link'))
+            trigger.ondblclick = (event) => event.stopPropagation()
+            if (restore?.row === i && restore.column === j) focus = trigger
+            cell.prepend(trigger)
+          }
           cell.ondblclick = () => options.edit?.(i)
         }
         r.append(cell)
@@ -113,12 +191,16 @@ export function grid(
     }
     result.append(row(-1))
     for (let i = top; i < end; i++) result.append(row(i))
-    plane.replaceChildren(result)
+    lines.replaceChildren(result)
+    if (restore) focus.focus({ preventScroll: true })
   }
-  view.onscroll = paint
+  view.onscroll = () => paint()
   const observer = new ResizeObserver(() => {
     if (view.isConnected) paint()
-    else observer.disconnect()
+    else {
+      expanded?.controller.abort()
+      observer.disconnect()
+    }
   })
   observer.observe(view)
   paint()

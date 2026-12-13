@@ -60,3 +60,20 @@ export const MariadbStructure: Story = {
   ...Structure,
   args: { ...Structure.args, dialect: 'mariadb', mode: 'dark', narrow: true },
 }
+
+export const ForeignKey: Story = {
+  args: { extended: true, readOnly: true },
+  async play({ canvasElement }) {
+    const root = canvasElement.querySelector('parker-studio')?.shadowRoot
+    const trigger = await waitFor(() => {
+      const grid = root?.querySelector<HTMLElement>('.viewport')
+      if (!grid) throw Error('Waiting for grid')
+      const button = grid.querySelector<HTMLButtonElement>('.resolve')
+      if (button) return button
+      grid.scrollLeft += grid.clientWidth
+      throw Error('Waiting for foreign key')
+    })
+    trigger.scrollIntoView({ inline: 'center', block: 'nearest' })
+    trigger.click()
+  },
+}
