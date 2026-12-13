@@ -9,7 +9,7 @@ test('virtualizes and pages rows', async ({ page }) => {
   await page.getByRole('button', { name: 'Next' }).click()
   await expect(page.getByText('51–100')).toBeVisible()
   await page.getByText('Structure', { exact: true }).click()
-  await expect(page.getByText('Primary key')).toBeVisible()
+  await expect(page.getByRole('table', { name: 'Columns' })).toContainText('PK')
 })
 test('edits a row with explicit save', async ({ page }) => {
   await page.getByLabel('Select row 1', { exact: true }).check()
@@ -370,4 +370,35 @@ test('inserts once, preserves a rejected draft and distinguishes skip, empty tex
   await expect(dialog.getByLabel('note mode')).toHaveValue('NULL')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   expect(writes).toBe(2)
+})
+
+test('keeps table metadata visible when the host declines SHOW CREATE TABLE', async ({ page }) => {
+  const studio = page.locator('parker-studio')
+  await studio.evaluate((node) => {
+    const host = node as import('../src').ParkerStudio
+    const config = host.config
+    const query = config?.queryFn
+    if (!config || !query) throw Error('Missing fixture')
+    host.config = {
+      ...config,
+      dialect: 'mysql',
+      features: { readOnly: true },
+      queryFn: async (sql, params, options) => {
+        if (sql.startsWith('SHOW CREATE TABLE')) throw Error('Unavailable')
+        return query(sql, params, options)
+      },
+      onError: (_, context) => {
+        host.dataset.operation = context.operation
+      },
+    }
+  })
+  await studio.getByRole('button', { name: 'Structure', exact: true }).click()
+  await expect(studio.getByRole('region', { name: 'DDL preview' })).toContainText('Unavailable')
+  await expect(studio).toHaveAttribute('data-operation', 'structure')
+  await expect(studio.getByRole('region', { name: 'Constraints' })).toContainText(
+    'tasks_nonnegative',
+  )
+  await expect(studio.getByRole('region', { name: 'Indexes' })).toContainText('projects_name_idx')
+  await studio.getByRole('button', { name: 'Data', exact: true }).click()
+  await expect(studio.getByText('Field Notes 1', { exact: true })).toBeVisible()
 })

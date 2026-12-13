@@ -159,7 +159,7 @@ export function navigation(
     }
   }
   updateHeader()
-  return (structure: boolean, data: () => void, details: () => void) => {
+  function header(structure: boolean, data: () => void, details: () => void) {
     tabs.replaceChildren(
       button(l.data, data, structure ? '' : 'active'),
       button(l.structure, details, structure ? 'active' : ''),
@@ -167,4 +167,5 @@ export function navigation(
     while (space.nextSibling) space.nextSibling.remove()
     return head
   }
+  return { header, open }
 }

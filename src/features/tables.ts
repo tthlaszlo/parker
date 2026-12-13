@@ -142,7 +142,7 @@ export async function mount(workspace: Context) {
   }
   const create = ddl ? button(l.createTable, () => {}) : undefined
   let controller: AbortController | undefined
-  const header = navigation(
+  const { header, open } = navigation(
     workspace,
     tables,
     initial,
@@ -475,43 +475,59 @@ export async function mount(workspace: Context) {
         const columnsCard = el('section', '', 'card')
         columnsCard.classList.add('columns-card')
         columnsCard.style.setProperty('--lines', String(meta.length + 1))
+        const detailed = !t.view
         columnsCard.append(
           bar(el('strong', l.columns), el('span', number(meta.length))),
-          grid(ctx.i18n, [l.column, l.type, l.nullable, l.defaultValue, l.primaryKey], meta),
+          detailed
+            ? loading(ctx.i18n)
+            : grid(ctx.i18n, [l.column, l.type, l.nullable, l.defaultValue, l.primaryKey], meta),
         )
-        const extra = el('section', '', 'card')
-        extra.hidden = true
-        content.append(title, tools, columnsCard, extra)
-        for (const kind of ['indexes', 'fks'] as const) {
-          tools.append(
-            button(kind === 'indexes' ? l.indexes : l.foreignKeys, () =>
-              run(async () => {
-                const pending = loading(ctx.i18n)
-                extra.hidden = false
-                extra.replaceChildren(
-                  bar(el('strong', kind === 'indexes' ? l.indexes : l.foreignKeys)),
-                  pending,
-                )
-                extra.scrollIntoView({ block: 'nearest' })
-                const result = await all(
-                  (n) => db.details(t, kind, n),
-                  limit(c.batchSizes?.[kind], 250),
-                )
-                const pg = c.dialect === 'postgresql'
-                const headers =
-                  kind === 'indexes'
-                    ? pg
-                      ? [l.index, l.definition]
-                      : [l.index, l.column, l.nonUnique]
-                    : pg
-                      ? [l.constraint, l.definition]
-                      : [l.column, l.table, l.reference]
-                pending.replaceWith(
-                  result.length ? grid(ctx.i18n, headers, result) : el('p', l.noEntries),
-                )
-              }),
-            ),
-          )
+        content.append(title, tools, columnsCard)
+        if (detailed) {
+          run(async () => {
+            const { inspect } = await import('./structure')
+            if (main.contains(content))
+              await inspect(ctx, t, meta, content, columnsCard, tools, query, (target) =>
+                tables.some((row) => row.schema === target.schema && row.name === target.name)
+                  ? () => open(label(target))
+                  : undefined,
+              )
+          })
+        } else {
+          const extra = el('section', '', 'card')
+          extra.hidden = true
+          content.append(extra)
+          for (const kind of ['indexes', 'fks'] as const) {
+            tools.append(
+              button(kind === 'indexes' ? l.indexes : l.foreignKeys, () =>
+                run(async () => {
+                  const pending = loading(ctx.i18n)
+                  extra.hidden = false
+                  extra.replaceChildren(
+                    bar(el('strong', kind === 'indexes' ? l.indexes : l.foreignKeys)),
+                    pending,
+                  )
+                  extra.scrollIntoView({ block: 'nearest' })
+                  const result = await all(
+                    (n) => db.details(t, kind, n),
+                    limit(c.batchSizes?.[kind], 250),
+                  )
+                  const pg = c.dialect === 'postgresql'
+                  const headers =
+                    kind === 'indexes'
+                      ? pg
+                        ? [l.index, l.definition]
+                        : [l.index, l.column, l.nonUnique]
+                      : pg
+                        ? [l.constraint, l.definition]
+                        : [l.column, l.table, l.reference]
+                  pending.replaceWith(
+                    result.length ? grid(ctx.i18n, headers, result) : el('p', l.noEntries),
+                  )
+                }),
+              ),
+            )
+          }
         }
         if (ddl) {
           const alter = schemaButton(t.view ? 'alterView' : 'alterTable')

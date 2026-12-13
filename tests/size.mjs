@@ -29,5 +29,14 @@ check('Core', core, 30000)
 check('Grid', grid, 25000)
 check('SQL', sql, 15000)
 check('Initial SQL view', core + grid + sql, 70000)
-for (const name of ['add-record', 'schema', 'console', 'keys', 'editor', 'files', 'xlsx'])
+for (const name of [
+  'add-record',
+  'schema',
+  'structure',
+  'console',
+  'keys',
+  'editor',
+  'files',
+  'xlsx',
+])
   if (seen.has(chunk(name))) throw Error(`Eager module: ${name}`)

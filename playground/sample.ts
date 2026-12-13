@@ -55,6 +55,13 @@ export function sample(extended = false) {
     ],
   }
   const schemas = Object.fromEntries(Object.entries(tables).map(([k, v]) => [k, Object.keys(v[0])]))
+  function mysqlType(field: string) {
+    if (field === 'status') return "enum('Active','Draft','Archived')"
+    if (field === 'budget') return 'decimal(12,2)'
+    if (field === 'external_id') return 'char(36)'
+    if (field === 'settings' || field === 'tags') return 'json'
+    return types.get(field) ?? 'varchar(255)'
+  }
   function execute(sql: string, params: Params = []): Row[] {
     if (/^(CREATE|ALTER) /i.test(sql)) throw Error('Sample mode supports schema previews only.')
     if (sql.includes('FROM pg_catalog.pg_enum'))
@@ -63,6 +70,146 @@ export function sample(extended = false) {
     if (sql.includes('FROM pg_catalog.pg_policies')) return []
     if (sql.startsWith('EXPLAIN ')) return [{ plan: 'Sample query plan' }]
     const args = Object.values(params)
+    const entity = String(args[1])
+    if (sql.startsWith('SHOW CREATE TABLE ')) {
+      const name = sql.split('`')[3]
+      const lines = schemas[name].map(
+        (field) =>
+          `\`${field}\` ${mysqlType(field)} NOT NULL${extended && field === 'id' ? ' AUTO_INCREMENT' : ''}`,
+      )
+      lines.push('PRIMARY KEY (`id`)', `KEY \`${name}_name_idx\` (\`name\`)`)
+      if (name === 'projects') {
+        lines.push('CONSTRAINT `tasks_nonnegative` CHECK (`tasks` >= 0)')
+        if (extended)
+          lines.push(
+            'CONSTRAINT `project_team` FOREIGN KEY (`team_id`) REFERENCES `teams` (`id`) ON UPDATE CASCADE ON DELETE CASCADE',
+          )
+      }
+      return [
+        {
+          Table: name,
+          'Create Table': `CREATE TABLE \`${name}\` (\n  ${lines.join(',\n  ')}\n) ENGINE=InnoDB`,
+        },
+      ]
+    }
+    if (sql.includes('AS generation') && sql.includes('information_schema.columns'))
+      return schemas[entity].map((field) => ({
+        field,
+        dtype: mysqlType(field),
+        generation: extended && field === 'id' ? 'AUTO_INCREMENT' : null,
+      }))
+    if (sql.includes('AS prefix_length'))
+      return [
+        {
+          iname: 'PRIMARY',
+          kind: 'PRIMARY',
+          method: 'BTREE',
+          part: 'id',
+          prefix_length: null,
+          direction: 'A',
+          expr: null,
+        },
+        {
+          iname: `${entity}_name_idx`,
+          kind: 'INDEX',
+          method: 'BTREE',
+          part: 'name',
+          prefix_length: null,
+          direction: 'A',
+          expr: null,
+        },
+      ]
+    if (sql.includes('AS target_schema')) {
+      const base = {
+        source_schema: 'public',
+        source_table: entity,
+        cname: 'PRIMARY',
+        kind: 'PRIMARY KEY',
+        part: 'id',
+        target_schema: null,
+        target_table: null,
+        target_column: null,
+        on_update: null,
+        on_delete: null,
+        clause: null,
+      }
+      const fk = {
+        ...base,
+        source_table: 'projects',
+        cname: 'project_team',
+        kind: 'FOREIGN KEY',
+        part: 'team_id',
+        target_schema: 'public',
+        target_table: 'teams',
+        target_column: 'id',
+        on_update: 'CASCADE',
+        on_delete: 'CASCADE',
+      }
+      if (sql.includes('WHERE k.referenced_table_schema'))
+        return extended && entity === 'teams' ? [fk] : []
+      if (entity === 'teams') return [base]
+      return [
+        base,
+        { ...base, cname: 'tasks_nonnegative', kind: 'CHECK', clause: 'tasks >= 0' },
+        ...(extended ? [fk] : []),
+      ]
+    }
+    if (sql.includes('AS generation'))
+      return schemas[entity].map((field) => ({
+        field,
+        dtype:
+          field === 'budget'
+            ? 'numeric(12,2)'
+            : field === 'status'
+              ? 'project_status'
+              : (types.get(field) ?? 'varchar'),
+        generation: extended && field === 'id' ? 'GENERATED ALWAYS AS IDENTITY' : null,
+      }))
+    if (sql.includes('AS cname'))
+      return [
+        { cname: entity + '_pkey', definition: 'PRIMARY KEY (id)' },
+        ...(entity === 'projects'
+          ? [
+              { cname: 'tasks_nonnegative', definition: 'CHECK (tasks >= 0)' },
+              ...(extended
+                ? [
+                    {
+                      cname: 'project_team',
+                      definition:
+                        'FOREIGN KEY (team_id) REFERENCES public.teams(id) ON UPDATE CASCADE ON DELETE CASCADE',
+                    },
+                  ]
+                : []),
+            ]
+          : []),
+      ]
+    if (sql.includes('AS iname'))
+      return [
+        {
+          iname: entity + '_pkey',
+          definition: `CREATE UNIQUE INDEX ${entity}_pkey ON public.${entity} USING btree (id)`,
+          kind: 'PRIMARY',
+          owned: 1,
+        },
+        {
+          iname: entity + '_name_idx',
+          definition: `CREATE INDEX ${entity}_name_idx ON public.${entity} USING btree (name)`,
+          kind: 'INDEX',
+          owned: 0,
+        },
+      ]
+    if (sql.includes('AS source_schema'))
+      return entity === 'teams' && extended
+        ? [
+            {
+              source_schema: 'public',
+              source_table: 'projects',
+              definition:
+                'FOREIGN KEY (team_id) REFERENCES public.teams(id) ON UPDATE CASCADE ON DELETE CASCADE',
+            },
+          ]
+        : []
+    if (sql.includes('AS forced')) return [{ enabled: 0, forced: 0 }]
     if (sql.includes('AS caption')) return [{ caption: 'name' }]
     if (sql.includes('AS ref_id')) {
       const term = String(args[0] ?? '').toLowerCase()
@@ -176,7 +323,13 @@ export function sample(extended = false) {
   return {
     queryFn: async (sql: string, params: Params) => {
       await delay()
-      return execute(sql, params)
+      const rows = execute(sql, params)
+      const page = sql.match(/LIMIT (\d+) OFFSET (\d+)$/)
+      if (page && /FROM (pg_catalog\.|information_schema\.)/.test(sql)) {
+        const start = Number(page[2])
+        return rows.slice(start, start + Number(page[1]))
+      }
+      return rows
     },
     transactionFn: async (queries: Statement[]) => queries.map((q) => execute(q.sql, q.params)),
     commandFn: async ([command, k, v, option]: string[]) => {

@@ -150,6 +150,15 @@ Opening a relationship picker reads the first available `name`, `title`, `label`
 
 Pass decimal and large integer values as strings. Boolean controls bind `1` or `0` as text, including for MySQL-family `tinyint(1)`. Timestamp-with-time-zone inputs use UTC. Supply raw JSON text to preserve numeric precision. A server reporting JSON as plain text gets a multiline editor. PostgreSQL array controls accept one-dimensional scalar arrays from the host and bind an escaped array literal. Unknown types use a text input. Database constraints remain authoritative.
 
+## Table structure
+
+Opening **Structure** on a table loads columns, constraints, indexes and incoming foreign keys through the configured transport. Return the selected aliases or positional values in order. A failed section reports through onError with operation `structure`. Other sections remain available. Click a column name to copy it or a table under **Referenced by** to browse it.
+
+- PostgreSQL reads `pg_catalog` and also displays row security and policies. The DDL preview reconstructs visible columns, named constraints and standalone indexes. It omits policies, grants, partitioning and storage settings.
+- MySQL 8.4 and MariaDB 11.4 read `information_schema` and display the server's `SHOW CREATE TABLE` result. If your adapter filters statements, allow this read for authorized tables. Return the table name and definition in the native two-column result.
+
+Parker never executes the displayed DDL. Views retain on-demand index and foreign key lookup.
+
 ## Visual schema editor
 
 Select **Create table** in the sidebar. Parker uses the selected object's schema or the connection default in an empty catalog. In **Structure**, choose **Alter table** to add columns or rename one existing column. Mark multiple columns as primary to define a composite key. Key columns cannot be nullable. Adding a key is available only on a table without one.

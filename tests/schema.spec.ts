@@ -66,7 +66,7 @@ test('hides schema actions under all three restrictions', async ({ page }) => {
       })
     }, features)
     await page.getByText('Structure', { exact: true }).click()
-    await expect(page.getByText('Primary key')).toBeVisible()
+    await expect(page.getByRole('table', { name: 'Columns' })).toContainText('PK')
     await expect(page.getByRole('button', { name: /^(Create|Alter) (table|view)$/ })).toHaveCount(0)
   }
 })
