@@ -194,6 +194,7 @@ export function dialect(c: Config) {
       }
     : undefined
   return {
+    build,
     id,
     table,
     tables,

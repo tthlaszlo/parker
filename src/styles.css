@@ -972,3 +972,51 @@ dialog.draft::backdrop {
     animation: none;
   }
 }
+.catalog-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  padding: 12px 16px;
+  gap: 6px 12px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.catalog-entry code {
+  white-space: pre-wrap;
+  color: var(--muted);
+}
+.structure pre {
+  padding: 16px;
+  margin: 0;
+  overflow: auto;
+}
+.catalog-columns {
+  overflow: auto;
+}
+.catalog-columns table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 12px;
+}
+.catalog-columns :is(td, th) {
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 100px;
+}
+.catalog-columns th {
+  color: var(--muted);
+}
+.catalog-columns td:nth-child(3) {
+  min-width: 160px;
+}
+.catalog-columns strong {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 2px 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}

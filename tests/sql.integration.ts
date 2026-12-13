@@ -131,6 +131,10 @@ for (const engine of Object.keys(images) as Engine[]) {
         'INSERT INTO links VALUES (1,2)',
       ])
         await query({ sql })
+      if (engine === 'postgresql') {
+        await query({ sql: 'ALTER TABLE entries ENABLE ROW LEVEL SECURITY' })
+        await query({ sql: 'CREATE POLICY visible_entries ON entries FOR SELECT USING (item > 0)' })
+      }
       let rolledBack = false
       await page.route('**/sql-test', async (route) => {
         const body: RequestBody & { version: number; databaseId: string } = route
@@ -168,7 +172,7 @@ for (const engine of Object.keys(images) as Engine[]) {
             databaseId: dialect,
             endpoint: '/sql-test',
             pageSize: 2,
-            batchSizes: { tables: 2, columns: 2, indexes: 1 },
+            batchSizes: { tables: 2, columns: 2, indexes: 1, fks: 1 },
           },
         })
       }, engine)
@@ -176,12 +180,29 @@ for (const engine of Object.keys(images) as Engine[]) {
       const cells = page.getByRole('gridcell')
       await expect(cells).toContainText(['alpha', 'beta'])
       await click('Structure')
-      for (const name of ['group_id', 'item'])
+      const expectPrimary = async (name: string) => {
         await expect(
-          page.getByRole('row').filter({ hasText: name }).getByRole('gridcell').last(),
-        ).toHaveText('1')
+          page.getByRole('table', { name: 'Columns' }).getByRole('row').filter({ hasText: name }),
+        ).toContainText('PK')
+      }
+      for (const name of ['group_id', 'item']) await expectPrimary(name)
       await click('Indexes')
-      await expect(cells).toContainText(['note_idx'])
+      const section = (name: string) => page.getByRole('region', { name })
+      await expect(section('Indexes')).toContainText('note_idx')
+      await expect(section('Constraints')).toContainText(/PRIMARY KEY .*group_id.*, .*item/)
+      await expect(section('Referenced by')).toContainText(/FOREIGN KEY .+g.*, .*i.*REFERENCES/)
+      if (engine === 'postgresql') {
+        await expect(page.locator('.structure pre')).toContainText('numeric(30,4)')
+        await expect(page.getByText('RLS enabled')).toBeVisible()
+        const policies = page.getByRole('region', { name: 'Policies' })
+        await expect(policies).toContainText('visible_entries')
+        await expect(policies).toContainText('item > 0')
+      } else {
+        await expect(section('Indexes')).toContainText('(`group_id`, `item`) USING BTREE')
+        await expect(page.locator('.structure pre')).toContainText('CREATE TABLE `entries`')
+        await expect(section('Policies')).toHaveCount(0)
+        await expect(section('Row level security')).toHaveCount(0)
+      }
       await click('Data')
       await click('Next')
       await expect(cells).toContainText(['gamma'])
@@ -258,10 +279,7 @@ for (const engine of Object.keys(images) as Engine[]) {
       await apply()
       await expect(headers).toContainText(['id', 'code'])
       await click('Structure')
-      for (const column of ['id', 'code'])
-        await expect(
-          page.getByRole('row').filter({ hasText: column }).getByRole('gridcell').last(),
-        ).toHaveText('1')
+      for (const column of ['id', 'code']) await expectPrimary(column)
       await click('Alter table')
       await expect(dialog.getByLabel('Primary key')).toBeDisabled()
       await fill('Column name', 'note')
@@ -309,8 +327,27 @@ for (const engine of Object.keys(images) as Engine[]) {
         ${pg ? 'tags TEXT[], settings JSONB,' : ''}
         FOREIGN KEY(team_id) REFERENCES teams(id))`,
       })
+      if (!pg)
+        await query({
+          sql: 'ALTER TABLE tasks ADD COLUMN doubled INT GENERATED ALWAYS AS (team_id * 2) STORED, ADD CONSTRAINT valid_team CHECK (team_id > 0), ADD UNIQUE KEY team_status (team_id,status)',
+        })
       await click('Reload database')
       await page.locator('aside button').filter({ hasText: 'tasks' }).click()
+      if (!pg) {
+        await click('Structure')
+        await expect(page.getByRole('table', { name: 'Columns' })).toContainText('AUTO_INCREMENT')
+        await expect(page.getByRole('table', { name: 'Columns' })).toContainText(
+          /GENERATED ALWAYS AS .*team_id.*STORED/,
+        )
+        await expect(section('Constraints')).toContainText('valid_team')
+        await expect(section('Constraints')).toContainText(
+          'FOREIGN KEY (`team_id`) REFERENCES `fixture`.`teams` (`id`)',
+        )
+        await expect(section('Indexes')).toContainText('UNIQUE')
+        await expect(section('Indexes')).toContainText('(`team_id`, `status`)')
+        await expect(page.locator('.structure pre')).toContainText('valid_team')
+        await click('Data')
+      }
       await click('Add record')
       await expect(dialog.getByLabel('id', { exact: true })).toBeDisabled()
       await dialog.getByText('Search teams').click()

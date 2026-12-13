@@ -192,3 +192,37 @@ test('uses the same editors for a new record, a saved edit and a duplicate', asy
   await expect(dialog.getByLabel('id mode', { exact: true })).toHaveValue('Skip')
   await expect(settings).toHaveValue(/dark/)
 })
+
+for (const state of ['structure', 'mysql-structure', 'mariadb-structure']) {
+  test(`studio / ${state}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=parker-studio--${state}&viewMode=story`)
+    const studio = page.locator('parker-studio')
+    await expect(studio.getByRole('region', { name: 'Constraints' })).toContainText(
+      'ON DELETE CASCADE',
+    )
+    const ddl = studio.locator('.structure pre')
+    if (state === 'structure') {
+      await expect(studio.getByText('RLS disabled')).toBeVisible()
+      await expect(studio.getByText('No policies')).toBeVisible()
+      await expect(ddl).toContainText('numeric(12,2)')
+      await expect(ddl).toContainText('GENERATED ALWAYS AS IDENTITY')
+      await expect(ddl).toContainText('CREATE INDEX projects_name_idx')
+      await expect(ddl).not.toContainText('CREATE UNIQUE INDEX')
+    } else {
+      await expect(ddl).toContainText('ENGINE=InnoDB')
+      await expect(studio.getByRole('table', { name: 'Columns' })).toContainText('AUTO_INCREMENT')
+      await expect(studio.getByRole('region', { name: 'Indexes' })).toContainText(
+        'projects_name_idx',
+      )
+      await expect(studio.getByRole('region', { name: 'Policies' })).toHaveCount(0)
+      await expect(studio.getByRole('region', { name: 'Row level security' })).toHaveCount(0)
+    }
+    await studio.locator('[data-table]').filter({ hasText: 'teams' }).click()
+    await studio.getByRole('button', { name: 'Structure', exact: true }).click()
+    await studio
+      .getByRole('region', { name: 'Referenced by' })
+      .getByRole('button', { name: 'public.projects' })
+      .click()
+    await expect(studio.getByText('Field Notes 1', { exact: true })).toBeVisible()
+  })
+}

@@ -2,8 +2,10 @@ import { strFromU8, unzipSync } from 'fflate'
 import { describe, expect, it, vi } from 'vitest'
 import { prettyJson } from '../src/components/field-editor'
 import { arrayParameter, fieldFromColumn } from '../src/dialects/fields'
+import { mysqlDetails, mysqlQuery, showCreate } from '../src/dialects/mysql-structure'
 import { schemaDialect } from '../src/dialects/schema'
 import { dialect } from '../src/dialects/sql'
+import { inspectQuery, preview } from '../src/dialects/structure'
 import { commands } from '../src/features/keys'
 import { streamExport } from '../src/features/stream'
 import { xlsx } from '../src/features/xlsx'
@@ -12,6 +14,50 @@ import { normalize, transport } from '../src/transport'
 
 const t = { schema: 'public', name: 'items' }
 describe('SQL', () => {
+  for (const engine of ['mysql', 'mariadb'] as const)
+    it(`quotes ${engine} structure names and binds catalog filters`, () => {
+      const db = dialect({ dialect: engine })
+      const target = { schema: 'work', name: 'odd`name' }
+      expect(showCreate(db, target).sql).toBe('SHOW CREATE TABLE `work`.`odd``name`')
+      const query = mysqlQuery(db, target, 'referencedBy', 1, 3, engine === 'mariadb')
+      expect(query.params).toEqual(['work', 'odd`name'])
+      expect(query.sql).not.toContain(target.name)
+      expect(query.sql).toContain('LIMIT 1 OFFSET 3')
+      expect(
+        mysqlDetails(db, 'indexes', [
+          ['ix', 'INDEX', 'BTREE', 'a`b', 10, 'D', null],
+          ['ix', 'INDEX', 'BTREE', 'second', null, 'A', null],
+        ]),
+      ).toEqual([['ix', '(`a``b`(10) DESC, `second`) USING BTREE', 'INDEX']])
+    })
+
+  it('binds catalog filters and preserves quoted definitions in the PostgreSQL preview', () => {
+    const db = dialect({ dialect: 'postgresql', parameters: { style: 'named' } })
+    const target = { schema: 'work', name: 'project"Cost' }
+    const statement = inspectQuery(db, target, 'constraints', 2, 4)
+    expect(statement.params).toEqual({ p1: 'work', p2: target.name })
+    expect(statement.sql).not.toContain(target.name)
+    expect(statement.sql).toContain('LIMIT 2 OFFSET 4')
+    const ddl = preview(
+      db,
+      target,
+      [
+        ['cost', 'numeric(12,2)', 'NO', 0],
+        ['item"Name', 'text', 'YES', null],
+      ],
+      [['positive', 'CHECK (cost >= 0)']],
+      [
+        ['idx', 'CREATE INDEX idx ON test ("itemName")', 'INDEX', 0],
+        ['pk', 'duplicate', 'PRIMARY', 1],
+      ],
+    )
+    expect(ddl).toContain('CREATE TABLE "work"."project""Cost"')
+    expect(ddl).toContain('"cost" numeric(12,2) DEFAULT 0 NOT NULL')
+    expect(ddl).toContain('"item""Name" text')
+    expect(ddl).toContain('CONSTRAINT "positive" CHECK (cost >= 0)')
+    expect(ddl).toContain('CREATE INDEX idx ON test ("itemName");')
+    expect(ddl).not.toContain('duplicate')
+  })
   for (const engine of ['mysql', 'mariadb', 'postgresql'] as const) {
     it('binds identifiers and values for ' + engine, () => {
       const db = dialect({ dialect: engine })
