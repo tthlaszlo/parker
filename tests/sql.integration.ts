@@ -185,9 +185,11 @@ for (const engine of Object.keys(images) as Engine[]) {
       await click('Data')
       await click('Next')
       await expect(cells).toContainText(['gamma'])
-      await click('note')
+      const note = page.getByRole('columnheader', { name: /^note\b/ })
+      await note.getByRole('button').click()
       await expect(cells).toContainText(['alpha', 'beta'])
-      await click('note')
+      await expect(note).toHaveAttribute('aria-sort', 'ascending')
+      await note.getByRole('button').click()
       await expect(cells).toContainText(['gamma', 'beta'])
       await click('Filter')
       await page.getByPlaceholder('Value').fill('1')
@@ -295,6 +297,44 @@ for (const engine of Object.keys(images) as Engine[]) {
       await apply()
       await expect(headers).toContainText(['id', 'code', 'title'])
       await expect(cells).toContainText(["O'Brien"])
+      const pg = engine === 'postgresql'
+      await query({ sql: 'CREATE TABLE teams (id INTEGER PRIMARY KEY, name VARCHAR(40))' })
+      await query({ sql: "INSERT INTO teams VALUES (8,'Design'),(9,'Engineering')" })
+      const options = "ENUM('Draft','In, review','Owner''s')"
+      if (pg) await query({ sql: `CREATE TYPE task_status AS ${options}` })
+      await query({
+        sql: `CREATE TABLE tasks (
+        id INTEGER ${pg ? 'GENERATED ALWAYS AS IDENTITY' : 'AUTO_INCREMENT'} PRIMARY KEY,
+        team_id INTEGER, status ${pg ? 'task_status' : options}, active BOOLEAN,
+        ${pg ? 'tags TEXT[], settings JSONB,' : ''}
+        FOREIGN KEY(team_id) REFERENCES teams(id))`,
+      })
+      await click('Reload database')
+      await page.locator('aside button').filter({ hasText: 'tasks' }).click()
+      await click('Add record')
+      await expect(dialog.getByLabel('id', { exact: true })).toBeDisabled()
+      await dialog.getByText('Search teams').click()
+      await dialog.getByPlaceholder('Search teams').fill('engi')
+      await dialog.getByRole('button', { name: 'Engineering (#9)' }).click()
+      await dialog.getByLabel('status', { exact: true }).selectOption({ label: 'In, review' })
+      await dialog.getByRole('switch').click()
+      if (pg) {
+        await click('Add item to tags')
+        await fill('tags', 'a,"quoted"')
+        await fill('settings', '{"version": 2}')
+      }
+      await click('Save')
+      await expect(cells).toContainText(['1', '9', 'In, review'])
+      await select(1)
+      await click('Edit')
+      await expect(dialog.getByRole('switch')).toBeChecked()
+      if (pg) {
+        await expect(dialog.getByRole('textbox', { name: 'tags' })).toHaveValue('a,"quoted"')
+        await expect(dialog.getByLabel('settings', { exact: true })).toHaveValue(/"version": 2/)
+      }
+      await dialog.getByLabel('status', { exact: true }).selectOption({ label: "Owner's" })
+      await click('Save')
+      await expect(cells).toContainText(['1', '9', "Owner's"])
     })
   })
 }

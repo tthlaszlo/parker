@@ -23,7 +23,7 @@ test('filters and runs a query', async ({ page }) => {
   await page.getByPlaceholder('Value').fill('42')
   await page.getByText('Apply').click()
   await expect(page.getByText('1–1', { exact: true })).toBeVisible()
-  await page.getByText('Console', { exact: true }).click()
+  await page.getByText('SQL console', { exact: true }).click()
   await expect(page.locator('.cm-content')).toBeVisible()
   await page.getByText('Run', { exact: true }).click()
   await expect(page.getByText('result', { exact: true })).toBeVisible()
@@ -128,4 +128,246 @@ test('paginates collection values without fetching other keys', async ({ page })
   await page.getByText('Next batch').click()
   await expect(page.locator('pre')).toContainText('two')
   await expect(page.getByText('Next batch')).toHaveCount(0)
+})
+
+test('keeps the selection gutter aligned and selects only the current page', async ({ page }) => {
+  const first = page.getByRole('row').nth(1)
+  await expect(first).toContainText('Field Notes 1')
+  const box = await first.getByRole('checkbox').boundingBox()
+  const cell = await first.getByRole('gridcell').first().boundingBox()
+  if (!box || !cell) throw Error('Missing grid cells')
+  expect(Math.abs(box.y + box.height / 2 - cell.y - cell.height / 2)).toBeLessThan(4)
+  await page.getByLabel('Select page').check()
+  await expect(page.getByText('50 selected')).toBeVisible()
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(page.getByText('51–100')).toBeVisible()
+  await expect(page.getByLabel('Select page')).not.toBeChecked()
+})
+
+test('navigates table history and toggles the rail', async ({ page }) => {
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await click('teams')
+  await expect(page.getByText('Engineering')).toBeVisible()
+  await click('Back')
+  await expect(page.getByText('Field Notes 1', { exact: true })).toBeVisible()
+  await click('Forward')
+  await expect(page.getByText('Engineering')).toBeVisible()
+  await click('Toggle sidebar')
+  await expect(page.locator('aside')).toBeHidden()
+  await click('Toggle sidebar')
+  await click('Settings')
+  await page.getByLabel('Compact rows').check()
+  await click('Save')
+  await expect(page.getByRole('row').first()).toHaveCSS('height', '28px')
+  await click('Tools')
+  await click('Open database schema')
+  await expect(page.getByRole('dialog').locator('pre')).toContainText('projects')
+})
+
+test('reorders columns, sorts and clears inline filters', async ({ page }) => {
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await click('Columns')
+  await page.getByRole('button', { name: 'Move down' }).first().click()
+  await click('Apply')
+  await expect(page.getByRole('columnheader').first()).toContainText('name')
+  await click('Sort by')
+  await page.getByLabel('Direction').selectOption('Descending')
+  await click('Apply')
+  await expect(page.getByRole('gridcell').first()).toHaveText('Ember 240')
+  await click('Filter')
+  await page.getByPlaceholder('Value').fill('2')
+  await click('Apply')
+  await expect(page.getByText('Atlas 2', { exact: true })).toBeVisible()
+  await click('Filter · 1')
+  await click('Clear')
+  await expect(page.getByRole('gridcell').first()).toHaveText('Ember 240')
+})
+
+test('loads PostgreSQL metadata on demand and manages session snippets', async ({ page }) => {
+  await page.getByLabel('Database', { exact: true }).selectOption('postgresql')
+  await page.getByText('Enums', { exact: true }).click()
+  await page.getByRole('button', { name: 'project_status' }).click()
+  await expect(page.getByRole('dialog')).toContainText('Active, Draft, Archived')
+  await page.keyboard.press('Escape')
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await click('SQL console')
+  await expect(page.locator('.cm-content')).toBeVisible()
+  await click('Explain')
+  await expect(page.getByText('Sample query plan')).toBeVisible()
+  await click('Save snippet')
+  await page.getByLabel('Folder/name').fill('sample')
+  await click('Save')
+  await click('New snippet')
+  await page.getByLabel('Search snippets').fill('sam')
+  await click('sample')
+  await click('Run all')
+  await expect(page.getByText('result', { exact: true })).toBeVisible()
+  await click('Delete snippet')
+  await click('Delete')
+  await expect(page.getByRole('button', { name: 'sample', exact: true })).toHaveCount(0)
+})
+
+test('counts only on request and restores console drafts after browsing', async ({ page }) => {
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await expect(page.getByText('1–50', { exact: true })).toBeVisible()
+  await expect(page.getByText('of 240')).toHaveCount(0)
+  await click('Settings')
+  await page.getByLabel('Count filtered rows (can be slow)').check()
+  await click('Save')
+  await expect(page.getByText('of 240')).toBeVisible()
+  await click('SQL console')
+  const editor = page.locator('.cm-content')
+  await editor.fill('SELECT 42')
+  await page.getByLabel('Parameters (JSON)').fill('[42]')
+  await click('Tables')
+  await expect(page.getByText('of 240')).toBeVisible()
+  await click('SQL console')
+  await expect(editor).toContainText('SELECT 42')
+  await expect(page.getByLabel('Parameters (JSON)')).toHaveValue('[42]')
+})
+
+test('switches tables in place and cancels stale grid loads', async ({ page }) => {
+  const studio = page.locator('parker-studio')
+  await studio.evaluate((node) => {
+    const host = node as import('../src').ParkerStudio
+    const config = host.config
+    const query = config?.queryFn
+    if (!config || !query) throw Error('Missing fixture')
+    host.config = {
+      ...config,
+      queryFn: async (sql, params, options) => {
+        if (sql.includes('information_schema.columns') && Object.values(params)[1] === 'teams') {
+          await new Promise<void>((resolve) => {
+            options.signal.addEventListener(
+              'abort',
+              () => {
+                host.dataset.cancelled = 'true'
+                resolve()
+              },
+              { once: true },
+            )
+          })
+          throw Error('Late response')
+        }
+        return query(sql, params, options)
+      },
+    }
+  })
+  await expect(page.getByText('Field Notes 1', { exact: true })).toBeVisible()
+  const search = page.getByLabel('Search tables')
+  await search.fill('e')
+  const rail = await page.locator('.rail').elementHandle()
+  const toolbar = await page.locator('main .toolbar').elementHandle()
+  const teams = page.getByRole('button', { name: 'teams', exact: true })
+  await teams.click()
+  await expect(page.getByRole('status')).toContainText('Loading teams')
+  await expect(page.locator('main .skeleton')).toBeVisible()
+  await expect(page.locator('main .spinner')).toBeVisible()
+  await expect(page.locator('.startup')).toHaveCount(0)
+  await expect(teams).toBeFocused()
+  await expect(page.getByRole('button', { name: 'Add record' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await expect(studio).toHaveAttribute('data-cancelled', 'true')
+  await expect(page.getByText('Field Notes 1', { exact: true })).toBeVisible()
+  await expect(search).toHaveValue('e')
+  expect(await rail?.evaluate((node) => node.isConnected)).toBe(true)
+  expect(await toolbar?.evaluate((node) => node.isConnected)).toBe(true)
+  await expect(page.locator('.table-loader')).toHaveCount(0)
+  await expect(page.getByRole('alert')).toBeEmpty()
+})
+
+test('keeps navigation available after a failed table read', async ({ page }) => {
+  await page.locator('parker-studio').evaluate((node) => {
+    const host = node as import('../src').ParkerStudio
+    const config = host.config
+    const query = config?.queryFn
+    if (!config || !query) throw Error('Missing fixture')
+    let fail = true
+    host.config = {
+      ...config,
+      queryFn: async (sql, params, options) => {
+        if (
+          fail &&
+          sql.includes('information_schema.columns') &&
+          Object.values(params)[1] === 'teams'
+        ) {
+          fail = false
+          throw Error('Fixture unavailable')
+        }
+        return query(sql, params, options)
+      },
+    }
+  })
+  await page.getByRole('button', { name: 'teams', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('Fixture unavailable')
+  await expect(page.locator('.table-loader')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Retry loading table' }).click()
+  await expect(page.getByText('Engineering')).toBeVisible()
+  await expect(page.getByRole('alert')).toBeEmpty()
+})
+
+test('inserts once, preserves a rejected draft and distinguishes skip, empty text and NULL', async ({
+  page,
+}) => {
+  let writes = 0
+  let inserted = false
+  let release = () => {}
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/insert-test', async (route) => {
+    const { sql, params } = route.request().postDataJSON()
+    const reply = (result: unknown[]) => route.fulfill({ json: { ok: true, result } })
+    if (sql.includes('information_schema.tables')) return reply([['main', 'notes', 'BASE TABLE']])
+    if (sql.includes('information_schema.columns'))
+      return reply([
+        ['id', 'integer', 'NO', null, 1],
+        ['title', 'text', 'NO', 'Untitled', 0],
+        ['note', 'text', 'YES', null, 0],
+        ['tag', 'text', 'YES', null, 0],
+      ])
+    if (sql.startsWith('INSERT')) {
+      writes++
+      expect(params).toEqual(["O'Brien", null, ''])
+      if (writes === 1) {
+        await pending
+        return route.fulfill({ json: { ok: false, error: { message: 'Fixture declined change' } } })
+      }
+      inserted = true
+      return reply([])
+    }
+    return reply(inserted ? [[1, "O'Brien", null, '']] : [])
+  })
+  await page.locator('parker-studio').evaluate((node) => {
+    Object.assign(node, {
+      config: { dialect: 'mysql', databaseId: 'sample', endpoint: '/insert-test' },
+    })
+  })
+  const add = page.getByRole('button', { name: 'Add record' })
+  await expect(page.getByText('notes', { exact: true }).first()).toBeVisible()
+  await add.click()
+  const dialog = page.getByRole('dialog')
+  const title = dialog.getByLabel('title', { exact: true })
+  await expect(title).toHaveAttribute('placeholder', 'Default · Untitled')
+  await title.fill("O'Brien")
+  await dialog.getByLabel('note mode').selectOption('NULL')
+  await dialog.getByLabel('tag mode').selectOption('Value')
+  await page.keyboard.press('Control+Enter')
+  await expect(dialog).toHaveAttribute('aria-busy', 'true')
+  await page.keyboard.press('Control+Enter')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+  release()
+  await expect(dialog.getByRole('alert')).toHaveText('Fixture declined change')
+  await expect(title).toHaveValue("O'Brien")
+  expect(writes).toBe(1)
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('gridcell', { name: "O'Brien" })).toBeVisible()
+  await page.getByLabel('Select row 1', { exact: true }).check()
+  await page.getByRole('button', { name: 'Duplicate' }).click()
+  await expect(dialog.getByLabel('id mode')).toHaveValue('Skip')
+  await expect(title).toHaveValue("O'Brien")
+  await expect(dialog.getByLabel('note mode')).toHaveValue('NULL')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  expect(writes).toBe(2)
 })

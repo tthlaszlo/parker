@@ -142,6 +142,14 @@ Use the built module on the client. All bindings below assume the module has loa
 - **Angular** · Enable `CUSTOM_ELEMENTS_SCHEMA` and use `<parker-studio [config]="config"></parker-studio>`.
 - **Svelte** · Use `<parker-studio bind:this={studio}></parker-studio>` and assign `studio.config = config` on mount.
 
+## Field editors
+
+The column query returns the existing `field`, `dtype`, `nullable`, `default_value` and `pk` fields followed by `native_type`, `automatic`, `enum_values` and `reference_info`. Hosts that emulate the catalog can return these extra fields in projection order. Use 1 for automatically generated columns, a JSON string array for enum labels and a JSON triple of schema, table and column names for a single-column foreign key. Missing metadata falls back to the reported data type. Generated fields are excluded from writes.
+
+Opening a relationship picker reads the first available `name`, `title`, `label` or `display_name` column in table order. Without a caption it displays the key. Searches match literal text in either field and show 20 records per page. Only the key is bound on save. Composite references use separate inputs. Restrict catalog and related table access in the host. Editing or duplicating a row with a primary key can fetch hidden columns by that key.
+
+Pass decimal and large integer values as strings. Boolean controls bind `1` or `0` as text, including for MySQL-family `tinyint(1)`. Timestamp-with-time-zone inputs use UTC. Supply raw JSON text to preserve numeric precision. A server reporting JSON as plain text gets a multiline editor. PostgreSQL array controls accept one-dimensional scalar arrays from the host and bind an escaped array literal. Unknown types use a text input. Database constraints remain authoritative.
+
 ## Visual schema editor
 
 Select **Create table** in the sidebar. Parker uses the selected object's schema or the connection default in an empty catalog. In **Structure**, choose **Alter table** to add columns or rename one existing column. Mark multiple columns as primary to define a composite key. Key columns cannot be nullable. Adding a key is available only on a table without one.
@@ -175,7 +183,7 @@ studio.config = { ...config, locale: 'en-GB', labels }
 
 The [message dictionaries](../src/messages) list the keys and English templates for the workspace, SQL, schema forms, keys, console and file tools. Use the same named placeholders in any order. For example, `rowRange` accepts `{first}` and `{last}`. Labels and substitutions render as plain text. Database names, values, commands, SQL, host errors and cursor tokens retain their original text. The browser controls native file picker text.
 
-Use `{count}` in `tables`, `keys`, `activeFilters`, `hiddenColumns`, `selected`, `confirmDelete`, `exportRows`, `exportProgress`, `importRows` and `expiry`. Each accepts a single template or a `PluralForms` object with any of `zero`, `one`, `two`, `few`, `many` and `other`. Parker selects the cardinal form with `Intl.PluralRules`, then tries `other`, then the English form for the count. The number itself always uses the instance's `Intl.NumberFormat`. The original `browse`, `console` and `refresh` overrides still work.
+Use `{count}` in `tables`, `viewsCount`, `keys`, `activeFilters`, `hiddenColumns`, `selected`, `confirmDelete`, `exportRows`, `exportProgress`, `importRows` and `expiry`. Each accepts a single template or a `PluralForms` object with any of `zero`, `one`, `two`, `few`, `many` and `other`. Parker selects the cardinal form with `Intl.PluralRules`, then tries `other`, then the English form for the count. The number itself always uses the instance's `Intl.NumberFormat`. The original `browse`, `console` and `refresh` overrides still work.
 
 ## Streaming exports
 
@@ -211,3 +219,13 @@ XLSX uses a separate download with text cells. Parker limits the uncompressed wo
 - Filters, history and snippets are held in memory. Disconnecting normally aborts requests. Call `reset()` to discard session data.
 - CSV import accepts up to 1,000 data rows and 5 MB with a matching header. Values are strings.
 - Use Next batch to page through collection values. Enter commands as JSON arrays such as `["GET","app:theme"]`.
+
+## Workspace requests and state
+
+Opening a PostgreSQL sidebar group loads its metadata from `pg_catalog` on demand. The groups cover enum labels, non-system role names and login flags, and policy names and commands. The host can restrict catalog queries. Opening the schema summary reads columns for the remaining tables and views sequentially. Copying that JSON requires clipboard access.
+
+Row counts are off by default. When enabled, a page with more rows triggers a separate `COUNT(*)` using the same bound filters. This may scan a large table. The last page uses its offset and returned row count.
+
+Table history, sidebar layout, editor settings, snippets and draft parameters live in component memory. Switching workspace modes aborts pending requests. Use distinct database IDs across connections and call `reset()` to clear the session. Full screen requires the embedding page to allow the Fullscreen API.
+
+Run all sends one request with the entire SQL buffer. Multi-statement support depends on the host. Explain sends the SQL with an `EXPLAIN` prefix. Treat both operations as unrestricted console requests when enforcing server permissions.

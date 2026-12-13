@@ -1,7 +1,23 @@
 import type { Params, Statement } from '../src'
 
 type Row = Record<string, unknown>
-export function sample() {
+export function sample(extended = false) {
+  const types = new Map(
+    Object.entries({
+      id: 'integer',
+      tasks: 'integer',
+      created_at: 'date',
+      status: 'enum',
+      team_id: 'integer',
+      active: 'boolean',
+      starts_at: 'timestamp',
+      budget: 'decimal',
+      description: 'text',
+      external_id: 'uuid',
+      settings: 'jsonb',
+      tags: 'array',
+    }),
+  )
   const titles = [
     'Field Notes',
     'Atlas',
@@ -20,6 +36,18 @@ export function sample() {
       owner: ['Ava', 'Sam', 'Kai', 'Noah'][i % 4],
       tasks: (i * 17) % 47,
       created_at: '2026-03-' + String((i % 28) + 1).padStart(2, '0'),
+      ...(extended
+        ? {
+            team_id: (i % 2) + 1,
+            active: true,
+            starts_at: '2026-03-01T10:30',
+            budget: '50.00',
+            description: 'First draft',
+            external_id: null,
+            settings: { theme: 'dark' },
+            tags: ['demo'],
+          }
+        : {}),
     })),
     teams: [
       { id: 1, name: 'Design' },
@@ -29,23 +57,39 @@ export function sample() {
   const schemas = Object.fromEntries(Object.entries(tables).map(([k, v]) => [k, Object.keys(v[0])]))
   function execute(sql: string, params: Params = []): Row[] {
     if (/^(CREATE|ALTER) /i.test(sql)) throw Error('Sample mode supports schema previews only.')
+    if (sql.includes('FROM pg_catalog.pg_enum'))
+      return [{ ns: 'public', name: 'project_status', labels: 'Active, Draft, Archived' }]
+    if (sql.includes('FROM pg_catalog.pg_roles')) return [{ name: 'sample_reader', login: false }]
+    if (sql.includes('FROM pg_catalog.pg_policies')) return []
+    if (sql.startsWith('EXPLAIN ')) return [{ plan: 'Sample query plan' }]
     const args = Object.values(params)
+    if (sql.includes('AS caption')) return [{ caption: 'name' }]
+    if (sql.includes('AS ref_id')) {
+      const term = String(args[0] ?? '').toLowerCase()
+      return tables.teams
+        .filter((row) => Object.values(row).some((v) => String(v).toLowerCase().includes(term)))
+        .map((row) => ({ ref_id: row.id, ref_label: row.name }))
+    }
+    if (sql.includes('information_schema.tables'))
+      return Object.keys(tables).map((entity) => ({ ns: 'public', entity, kind: 'BASE TABLE' }))
+    if (sql.includes('information_schema.columns'))
+      return schemas[String(args[1])].map((field) => ({
+        field,
+        dtype: types.get(field) ?? 'varchar',
+        nullable: 'NO',
+        default_value: null,
+        pk: Number(field === 'id'),
+        native_type: null,
+        automatic: Number(extended && field === 'id'),
+        enum_values: field === 'status' ? ['Active', 'Draft', 'Archived'] : null,
+        reference_info: field === 'team_id' ? ['public', 'teams', 'id'] : null,
+      }))
     if (
       /FROM (pg_indexes|pg_constraint|information_schema.statistics|information_schema.key_column_usage)/.test(
         sql,
       )
     )
       return []
-    if (sql.includes('information_schema.tables'))
-      return Object.keys(tables).map((entity) => ({ ns: 'public', entity, kind: 'BASE TABLE' }))
-    if (sql.includes('information_schema.columns'))
-      return schemas[String(args[1])].map((field) => ({
-        field,
-        dtype: ['id', 'tasks'].includes(field) ? 'integer' : 'varchar',
-        nullable: 'NO',
-        default_value: null,
-        pk: Number(field === 'id'),
-      }))
     if (/^SELECT 1\s*;?$/i.test(sql)) return [{ result: 1 }]
     const plain = sql.replace(/["`]/g, '').replaceAll('public.', '')
     const table = plain.match(/(?:FROM|UPDATE|INTO) (\w+)/i)?.[1] ?? ''
@@ -115,6 +159,7 @@ export function sample() {
             (dir === 'DESC' ? -1 : 1),
         )
       })
+    if (plain.startsWith('SELECT COUNT(*) AS total')) return [{ total: data.length }]
     const start = Number(plain.match(/OFFSET (\d+)/)?.[1] ?? 0),
       size = Number(plain.match(/LIMIT (\d+)/)?.[1] ?? 100)
     const names = plain.slice(7).split(' FROM ')[0].split(', ')

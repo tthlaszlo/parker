@@ -1,6 +1,6 @@
 import type { Localization } from '../messages'
 import type { transport } from '../transport'
-import type { Config } from '../types'
+import type { Config, Statement } from '../types'
 export type Action = () => void | Promise<void>
 export type Context = {
   config: Config
@@ -12,6 +12,9 @@ export type Context = {
   signal: AbortSignal
   run: (action: Action) => void
   state: Map<string, string>
+  console: (initial?: Statement) => void
+  schemaSummary?: () => Promise<string>
+  progress: (step: number) => void
   refresh: () => void
 }
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cls = '') {
@@ -82,6 +85,8 @@ export function dialog(
   content: HTMLElement,
   action: Action,
   submit = ctx.i18n.l.save,
+  anchor?: HTMLElement,
+  dock?: HTMLElement,
 ) {
   if (ctx.signal.aborted) return
   const d = el('dialog')
@@ -107,4 +112,38 @@ export function dialog(
   d.onclose = () => d.remove()
   ctx.root.append(d)
   d.showModal()
+  if (dock) {
+    const bounds = dock.getBoundingClientRect()
+    d.classList.add('draft')
+    d.style.width = Math.min(window.innerWidth, Math.max(320, bounds.width)) + 'px'
+    d.style.left = Math.max(0, Math.min(bounds.left, window.innerWidth - d.offsetWidth)) + 'px'
+    d.style.bottom =
+      Math.max(0, Math.min(window.innerHeight * 0.25, window.innerHeight - bounds.bottom)) + 'px'
+    d.onkeydown = (e) => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault()
+        if (!e.repeat) save.click()
+      }
+    }
+  }
+  if (anchor) {
+    d.classList.add('popup')
+    const bounds = anchor.getBoundingClientRect()
+    d.style.left =
+      Math.max(8, Math.min(window.innerWidth - d.offsetWidth - 8, bounds.right - d.offsetWidth)) +
+      'px'
+    if (bounds.bottom < window.innerHeight / 2) d.style.top = bounds.bottom + 5 + 'px'
+    else d.style.bottom = window.innerHeight - bounds.top + 5 + 'px'
+    d.addEventListener('click', (event) => {
+      if (event.target !== d) return
+      const box = d.getBoundingClientRect()
+      if (
+        event.clientX < box.left ||
+        event.clientX > box.right ||
+        event.clientY < box.top ||
+        event.clientY > box.bottom
+      )
+        d.close()
+    })
+  }
 }

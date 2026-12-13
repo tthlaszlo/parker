@@ -202,11 +202,12 @@ test('maps callback results and binds format values across queries and atomic ba
   await expect(cells).toHaveText(['1', 'current', '2', 'reserved', '3', 'spare'])
   await select(1)
   await edit('reserved')
-  await expect(page.getByRole('alert')).toContainText('Query rejected')
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Query rejected')
   await expect(studio).toHaveAttribute('data-error', 'Query rejected')
   await expect(studio).not.toHaveAttribute('data-saved')
   const note = "O'Brien 50% %s %%"
-  await edit(note)
+  await page.getByRole('dialog').getByRole('textbox', { name: 'note', exact: true }).fill(note)
+  await click('Save')
   const expected = ['1', note, '2', 'reserved', '3', 'spare']
   await expect(cells).toHaveText(expected)
   await remove(2)

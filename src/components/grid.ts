@@ -1,3 +1,4 @@
+import { icon } from '../core/icons'
 import { button, el, show } from '../core/ui'
 import { format, type Localization } from '../messages'
 export function grid(
@@ -5,6 +6,9 @@ export function grid(
   columns: string[],
   rows: unknown[][],
   options: {
+    keys?: string[]
+    compact?: boolean
+    sortOrder?: { column: string; desc: boolean }[]
     types?: string[]
     sort?: (i: number) => void
     edit?: (i: number) => void
@@ -14,9 +18,12 @@ export function grid(
 ) {
   const view = el('div', '', 'viewport'),
     plane = el('div', '', 'plane'),
-    widths = columns.map(() => 180),
-    gutter = Math.max(56, number(rows.length).length * 10 + (options.select ? 32 : 12)),
-    height = 38
+    widths = columns.map((name, i) =>
+      Math.min(320, Math.max(140, 46 + name.length * 8 + (options.types?.[i]?.length ?? 0) * 7)),
+    ),
+    gutter = 48,
+    height = options.compact ? 28 : 36
+  view.style.setProperty('--row', height + 'px')
   view.setAttribute('role', 'grid')
   view.setAttribute('aria-label', l.grid)
   view.tabIndex = 0
@@ -33,15 +40,32 @@ export function grid(
       r.setAttribute('role', 'row')
       if (!header) r.style.top = (i + 1) * height + 'px'
       const rowNumber = header ? '#' : number(i + 1)
-      const start = el('span', rowNumber, 'num')
-      start.style.width = `${gutter}px`
-      if (!header && options.select) {
+      const start = el('span', options.select ? '' : rowNumber, 'num')
+      start.style.width = gutter + 'px'
+      if (options.select) {
         const check = el('input')
         check.type = 'checkbox'
-        check.checked = options.selected?.has(i) ?? false
-        check.setAttribute('aria-label', format(l.selectRow, { row: rowNumber }))
-        check.onchange = () => options.select?.(i, check.checked)
-        start.prepend(check)
+        const selected = options.selected?.size ?? 0
+        check.disabled = !rows.length
+        check.checked = header
+          ? selected > 0 && selected === rows.length
+          : (options.selected?.has(i) ?? false)
+        check.indeterminate = header && selected > 0 && selected < rows.length
+        check.setAttribute(
+          'aria-label',
+          header ? l.selectAll : format(l.selectRow, { row: rowNumber }),
+        )
+        check.onchange = () => {
+          if (header) {
+            for (let n = 0; n < rows.length; n++)
+              options.selected?.[check.checked ? 'add' : 'delete'](n)
+            options.select?.(0, check.checked)
+          } else options.select?.(i, check.checked)
+          paint()
+          plane.querySelectorAll('input')[header ? 0 : i - top + 1]?.focus({ preventScroll: true })
+        }
+        start.append(check)
+        r.classList.toggle('selected', !header && check.checked)
       }
       r.append(start)
       let x = gutter
@@ -69,6 +93,13 @@ export function grid(
               paint()
             }
           }
+          if (options.keys?.includes(columns[j])) {
+            const key = icon('key')
+            key.setAttribute('aria-label', l.primaryKey)
+            cell.append(key)
+          }
+          const order = options.sortOrder?.find((s) => s.column === columns[j])
+          if (order) cell.setAttribute('aria-sort', order.desc ? 'descending' : 'ascending')
           cell.append(name, el('small', options.types?.[j] ?? ''), handle)
         } else {
           const text = value === null ? l.nullValue : show(value)
@@ -92,4 +123,33 @@ export function grid(
   observer.observe(view)
   paint()
   return view
+}
+
+export function gridLoader(
+  { l }: Localization,
+  name: string,
+  compact: boolean,
+  width: number,
+  height: number,
+) {
+  const panel = el('section', '', 'table-loader')
+  panel.setAttribute('role', 'status')
+  const skeleton = el('div', '', 'skeleton')
+  skeleton.setAttribute('aria-hidden', 'true')
+  skeleton.style.setProperty('--step', compact ? '28px' : '36px')
+  const rows = Math.ceil(height / 28) + 1
+  const cols = Math.ceil(width / 145) + 1
+  for (let i = 0; i < rows; i++) {
+    const row = el('div')
+    for (let j = 0; j < cols; j++) {
+      const cell = el('span')
+      cell.style.setProperty('--length', 48 + ((j * 37 + i * 13) % 65) + 'px')
+      row.append(cell)
+    }
+    skeleton.append(row)
+  }
+  const badge = el('div', '', 'loading-badge')
+  badge.append(el('span', '', 'spinner'), el('span', l.loading + ' ' + name, 'mono'))
+  panel.append(skeleton, badge)
+  return panel
 }

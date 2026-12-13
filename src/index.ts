@@ -1,9 +1,10 @@
 import { version } from '../package.json'
-import { type Action, bar, button, type Context, el, loading } from './core/ui'
+import { progress, shell } from './core/shell'
+import { type Action, button, type Context, el, loading } from './core/ui'
 import { localize } from './messages'
 import css from './styles.css?inline'
 import { transport } from './transport'
-import type { Config } from './types.js'
+import type { Config, Statement } from './types.js'
 
 export type * from './types.js'
 export class ParkerStudio extends HTMLElement {
@@ -52,7 +53,7 @@ export class ParkerStudio extends HTMLElement {
   restart() {
     this.connect(true)
   }
-  private connect(invalidate: boolean) {
+  private connect(invalidate: boolean, mode?: { initial?: Statement }) {
     if (invalidate) this.memory.delete('catalog')
     this.controller?.abort()
     this.controller = undefined
@@ -92,7 +93,11 @@ export class ParkerStudio extends HTMLElement {
           config.onError?.(problem, { operation: 'studio' })
         })
     }
+    const kv = ['valkey', 'redis'].includes(config.dialect)
+    const update = progress({ root, config, i18n }, kv)
     const context: Context = {
+      progress: update,
+      console: (initial) => this.connect(false, { initial }),
       i18n,
       root,
       side,
@@ -104,58 +109,24 @@ export class ParkerStudio extends HTMLElement {
       state: this.memory,
       refresh: () => this.connect(false),
     }
-    const kv = ['valkey', 'redis'].includes(config.dialect)
-    const split = el('div', '', 'split')
-    split.onpointerdown = (e) => {
-      split.setPointerCapture(e.pointerId)
-      split.onpointermove = (ev) => {
-        side.style.width =
-          Math.max(
-            145,
-            Math.min(root.clientWidth * 0.6, ev.clientX - root.getBoundingClientRect().left),
-          ) + 'px'
-      }
-      split.onpointerup = () => {
-        split.onpointermove = null
-      }
-    }
-    const body = el('div', '', 'body')
-    body.append(side, split, main)
-    const header = bar(
-      button(
-        '☰',
-        () => {
-          side.hidden = !side.hidden
-        },
-        '',
-        l.toggleSidebar,
-      ),
-      el('strong', config.dialect.toUpperCase()),
-      button(l.browse, () => this.refresh(), 'active'),
-    )
-    if (
-      config.features?.console !== false &&
-      !config.features?.readOnly &&
-      !config.features?.schemaReadOnly
-    )
-      header.append(
-        button(l.console, () =>
-          run(async () => {
-            ;(await import('./features/console')).openConsole(context)
-          }),
-        ),
-      )
-    header.append(
-      el('span', '', 'grow'),
-      button(l.refresh, () => this.refresh()),
-    )
-    root.append(header, error, body)
-    main.append(loading(i18n))
+    root.prepend(error)
     this.shadow.replaceChildren(style, root)
+    shell(context, kv, !!mode, () => this.refresh())
+    update(0)
+    main.append(loading(i18n))
     run(async () => {
-      const module = kv ? await import('./features/keys') : await import('./features/tables')
-      signal.throwIfAborted()
-      await module.mount(context)
+      try {
+        if (mode) {
+          ;(await import('./features/console')).openConsole(context, mode.initial)
+          return
+        }
+        const module = kv ? await import('./features/keys') : await import('./features/tables')
+        signal.throwIfAborted()
+        update(1)
+        await module.mount(context)
+      } finally {
+        root.querySelector('.startup')?.remove()
+      }
       if (!signal.aborted) config.onEvent?.('ready')
     })
   }

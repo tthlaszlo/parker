@@ -21,6 +21,18 @@ Open the URL printed by Vite. The playground starts with synthetic data in memor
 
 The sample adapter understands a subset of generated queries and commands. You can preview schema changes in sample mode. Applying them requires a connected SQL database. To test your own backend, set `VITE_PARKER_ENDPOINT` in `playground/.env.local` and restart Vite. Use a disposable test database. Operations against an external endpoint can change real data.
 
+## Using the workspace
+
+The startup card shows progress as Parker prepares the workspace and loads the catalog, columns and first page. Drag the divider to resize the sidebar or use its header to collapse it or enter full screen.
+
+- **Tables** lists tables and views by schema. Use Ctrl/⌘ + K to focus search. The arrows beside the table name revisit recent tables. Switching tables keeps the sidebar in place and shows a loading indicator over a skeleton grid while columns and rows arrive. The animation respects reduced motion preferences.
+- **Data** opens filters above the grid. Use the column picker to reorder or hide fields. Click column headers to build a multi-column sort. The header checkbox selects the current page. Double-click a cell to inspect a record.
+- **Add record** opens a form with column types and primary keys. Typing selects **Value**. Choose **Skip** to omit a column and let the database apply its default, **Value** with an empty input for an empty string, or **NULL** for a database null. **Duplicate** starts with the selected row and skips its primary keys. Ctrl/⌘ + Enter saves and Escape discards an unsent draft. If the database rejects a write, the form keeps your inputs for review.
+- **Field editors** are shared by Add record, Edit and Duplicate. Pick an ENUM value, search a related table by key or name, or enter the key directly. The form also supports switches, dates, timestamps, exact numeric text, multiline text, JSON formatting, UUID generation and PostgreSQL arrays. Edit starts with every column set to Skip and writes only the values you enable. See [field metadata and limits](docs/integration.md#field-editors).
+- **Structure** shows column definitions and opens indexes and foreign keys on demand. Schema edits still require a SQL preview and confirmation.
+- **SQL console** keeps searchable snippets beside the editor and displays results below it. Run executes the selection or the full editor when nothing is selected. Run all submits the entire editor in one request. Explain prefixes the selected SQL or editor contents with `EXPLAIN`. Use a single statement for Explain.
+- **Settings** controls row density, schema grouping and optional row counts. **Tools** can open a JSON schema summary for copying or reset this instance after confirmation.
+
 ## Database support
 
 | Engine            | Available in the preview                                                                        |
