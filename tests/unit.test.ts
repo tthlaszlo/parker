@@ -1,5 +1,7 @@
 import { strFromU8, unzipSync } from 'fflate'
 import { describe, expect, it, vi } from 'vitest'
+import { prettyJson } from '../src/components/field-editor'
+import { arrayParameter, fieldFromColumn } from '../src/dialects/fields'
 import { schemaDialect } from '../src/dialects/schema'
 import { dialect } from '../src/dialects/sql'
 import { commands } from '../src/features/keys'
@@ -21,6 +23,19 @@ describe('SQL', () => {
       expect(() => db.write(t, 'UPDATE', { a: 2 }, { id: null })).toThrow()
     })
   }
+  it('quotes count targets and binds the same filters as the grid', () => {
+    const db = dialect({ dialect: 'postgresql' })
+    const filters = [
+      { column: 'title', op: '=', value: "O'Reilly" },
+      { column: 'note', op: 'IS NULL', value: '' },
+    ]
+    const total = db.countRows({ schema: 'public', name: 'a"b' }, filters)
+    expect(total.sql).toBe(
+      'SELECT COUNT(*) AS total FROM "public"."a""b" WHERE "title" = $1 AND "note" IS NULL',
+    )
+    expect(total.params).toEqual(["O'Reilly"])
+    expect(total.params).toEqual(db.read(t, ['title'], filters, [], 0, 10).params)
+  })
   it('supports driver-specific placeholders', () => {
     const db = dialect({ dialect: 'mariadb', parameters: { style: 'format', escapePercent: true } })
     expect(db.write(t, 'INSERT', { 'a%`': '40%' })).toEqual({
@@ -261,5 +276,41 @@ describe('export limits and failures', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+})
+
+describe('field editor data', () => {
+  it('keeps catalog choices and references separate from identifiers and search terms', () => {
+    const field = fieldFromColumn([
+      'owner',
+      'enum',
+      'YES',
+      null,
+      0,
+      "enum('Owner''s','A,B','')",
+      0,
+      null,
+      '["s","t\\"x","i\\"d"]',
+    ])
+    expect(field.choices).toEqual(["Owner's", 'A,B', ''])
+    if (!field.reference) throw Error()
+    const lookup = dialect({ dialect: 'postgresql' }).lookup(
+      field.reference,
+      'na"me',
+      "O'Brien",
+      20,
+    )
+    expect(lookup.sql).toContain('"s"."t""x"')
+    expect(lookup.sql).toContain('"na""me"')
+    expect(lookup.sql).not.toContain("O'Brien")
+    expect(lookup.params).toEqual(["O'Brien", "O'Brien"])
+  })
+  it('escapes array values and keeps null distinct from the string NULL', () => {
+    expect(arrayParameter(['NULL', null, 'a,b', 'a"b', ''])).toBe('{"NULL",NULL,"a,b","a\\"b",""}')
+  })
+  it('preserves JSON tokens through formatting', () => {
+    const text = '{"big":9007199254740993,"key":["{,}",1.00001,true],"key":null}'
+    expect(prettyJson(text).replace(/\s/g, '')).toBe(text)
+    expect(() => prettyJson('{')).toThrow()
   })
 })

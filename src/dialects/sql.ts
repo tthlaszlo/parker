@@ -1,6 +1,7 @@
 import { labels } from '../messages'
 import { sqlLabels } from '../messages/sql'
 import type { Config, Params, Statement } from '../types'
+import { editorColumns, type Reference } from './fields'
 export type Table = { schema: string; name: string }
 export type Filter = { column: string; op: string; value: string }
 export type Sort = { column: string; desc: boolean }
@@ -56,8 +57,36 @@ export function dialect(c: Config) {
   const columns = (t: Table, offset = 0) =>
     build(
       (b) =>
-        `SELECT c.column_name AS field, c.data_type AS dtype, c.is_nullable AS nullable, c.column_default AS default_value, CASE WHEN EXISTS (SELECT 1 FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage k ON tc.constraint_schema=k.constraint_schema AND tc.constraint_name=k.constraint_name AND tc.table_name=k.table_name AND tc.table_schema=k.table_schema WHERE tc.constraint_type='PRIMARY KEY' AND tc.table_schema=c.table_schema AND tc.table_name=c.table_name AND k.column_name=c.column_name) THEN 1 ELSE 0 END AS pk FROM information_schema.columns c WHERE c.table_schema=${b(t.schema)} AND c.table_name=${b(t.name)} ORDER BY c.ordinal_position LIMIT ${limit(c.batchSizes?.columns, 250)} OFFSET ${offset}`,
+        `SELECT c.column_name AS field, c.data_type AS dtype, c.is_nullable AS nullable, c.column_default AS default_value, CASE WHEN EXISTS (SELECT 1 FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage k ON tc.constraint_schema=k.constraint_schema AND tc.constraint_name=k.constraint_name AND tc.table_name=k.table_name AND tc.table_schema=k.table_schema WHERE tc.constraint_type='PRIMARY KEY' AND tc.table_schema=c.table_schema AND tc.table_name=c.table_name AND k.column_name=c.column_name) THEN 1 ELSE 0 END AS pk, ${editorColumns(pg)} FROM information_schema.columns c WHERE c.table_schema=${b(t.schema)} AND c.table_name=${b(t.name)} ORDER BY c.ordinal_position LIMIT ${limit(c.batchSizes?.columns, 250)} OFFSET ${offset}`,
     )
+  function referenceLabel(ref: Reference) {
+    return build(
+      (b) =>
+        `SELECT column_name AS caption FROM information_schema.columns WHERE table_schema=${b(ref.schema)} AND table_name=${b(ref.name)} AND LOWER(column_name) IN ('name','title','label','display_name') ORDER BY ordinal_position LIMIT 1`,
+    )
+  }
+  function lookup(ref: Reference, caption: string, search: string, offset: number) {
+    const text = (column: string) => `CAST(${id(column)} AS ${pg ? 'TEXT' : 'CHAR'})`
+    const key = text(ref.key)
+    const display = text(caption)
+    return build((b) => {
+      const match = (expr: string) => `POSITION(LOWER(${b(search)}) IN LOWER(${expr})) > 0`
+      const filter = search ? ` AND (${match(key)} OR ${match(display)})` : ''
+      if (!Number.isSafeInteger(offset) || offset < 0) throw RangeError()
+      return `SELECT ${key} AS ref_id, ${display} AS ref_label FROM ${table(ref)} WHERE ${id(ref.key)} IS NOT NULL${filter} ORDER BY ${id(ref.key)} LIMIT 21 OFFSET ${offset}`
+    })
+  }
+  function where(filters: Filter[], bind: (value: unknown) => string) {
+    const conditions = filters.map((f) => {
+      if (!['=', '<>', '>', '<', '>=', '<=', 'LIKE', 'IS NULL', 'IS NOT NULL'].includes(f.op))
+        throw Error(l.invalidOperator)
+      return id(f.column) + ' ' + f.op + (f.op.startsWith('IS ') ? '' : ' ' + bind(f.value))
+    })
+    return conditions.length ? ' WHERE ' + conditions.join(' AND ') : ''
+  }
+  function countRows(t: Table, filters: Filter[]) {
+    return build((bind) => 'SELECT COUNT(*) AS total FROM ' + table(t) + where(filters, bind))
+  }
   function read(
     t: Table,
     fields: string[],
@@ -67,17 +96,12 @@ export function dialect(c: Config) {
     size: number,
   ) {
     return build((b) => {
-      const conditions = filters.map((f) => {
-        if (!['=', '<>', '>', '<', '>=', '<=', 'LIKE', 'IS NULL', 'IS NOT NULL'].includes(f.op))
-          throw Error(l.invalidOperator)
-        return id(f.column) + ' ' + f.op + (f.op.startsWith('IS ') ? '' : ' ' + b(f.value))
-      })
       return (
         'SELECT ' +
         fields.map(id).join(', ') +
         ' FROM ' +
         table(t) +
-        (conditions.length ? ' WHERE ' + conditions.join(' AND ') : '') +
+        where(filters, b) +
         (sort.length
           ? ' ORDER BY ' + sort.map((s) => id(s.column) + (s.desc ? ' DESC' : ' ASC')).join(', ')
           : '') +
@@ -159,5 +183,27 @@ export function dialect(c: Config) {
       return sql + ' LIMIT ' + limit(c.batchSizes?.[kind], 250) + ' OFFSET ' + offset
     })
   }
-  return { id, table, tables, columns, read, write, details }
+  const catalogObjects = pg
+    ? {
+        enums:
+          "SELECT n.nspname AS ns, t.typname AS name, string_agg(e.enumlabel, ', ' ORDER BY e.enumsortorder) AS labels FROM pg_catalog.pg_enum e JOIN pg_catalog.pg_type t ON t.oid=e.enumtypid JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace GROUP BY n.nspname,t.typname ORDER BY n.nspname,t.typname",
+        roles:
+          "SELECT rolname AS name, rolcanlogin AS login FROM pg_catalog.pg_roles WHERE left(rolname,3) <> 'pg_' ORDER BY rolname",
+        policies:
+          'SELECT schemaname AS ns, tablename AS entity, policyname AS name, cmd FROM pg_catalog.pg_policies ORDER BY schemaname,tablename,policyname',
+      }
+    : undefined
+  return {
+    id,
+    table,
+    tables,
+    columns,
+    referenceLabel,
+    lookup,
+    read,
+    countRows,
+    write,
+    details,
+    catalogObjects,
+  }
 }
