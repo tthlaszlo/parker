@@ -199,6 +199,11 @@ export function dialect(c: Config) {
     table,
     tables,
     columns,
+    related(ref: Reference, value: unknown) {
+      return build(
+        (bind) => `SELECT * FROM ${table(ref)} WHERE ${id(ref.key)} = ${bind(value)} LIMIT 1`,
+      )
+    },
     referenceLabel,
     lookup,
     read,

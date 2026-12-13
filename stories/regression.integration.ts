@@ -226,3 +226,68 @@ for (const state of ['structure', 'mysql-structure', 'mariadb-structure']) {
     await expect(studio.getByText('Field Notes 1', { exact: true })).toBeVisible()
   })
 }
+
+for (const [state, text] of [
+  ['default', '<b>Design</b>'],
+  ['loading', 'Loading'],
+  ['loading-dark', 'Loading'],
+  ['empty', 'No rows'],
+  ['error-state', 'Request failed'],
+]) {
+  test(`related row / ${state}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=parker-related-row--${state}&viewMode=story`)
+    const panel = page.getByRole('region', { name: 'Related row in teams' })
+    await expect(panel).toContainText(text)
+    const skeleton = panel.locator('.skeleton')
+    if (state.startsWith('loading')) {
+      await expect(panel.getByRole('status')).toHaveText('Loading')
+      await expect(panel.locator('[aria-busy="true"]')).toBeVisible()
+      await expect(skeleton).toBeVisible()
+      await expect(skeleton.locator('div')).toHaveCount(2)
+    } else {
+      await expect(skeleton).toHaveCount(0)
+      await expect(panel.locator('[aria-busy="true"]')).toHaveCount(0)
+    }
+    await panel.getByRole('button', { name: 'Close' }).click()
+    await expect(panel).toHaveCount(0)
+  })
+}
+
+test('grid / foreign key keeps selection and virtual row offsets', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-grid--foreign-key&viewMode=story')
+  const grid = page.getByRole('grid')
+  await expect(grid.getByRole('img', { name: 'Foreign key to public.teams.id' })).toBeVisible()
+  await expect(grid.getByLabel('Show related teams for row 3', { exact: true })).toHaveCount(0)
+  await grid.getByLabel('Select row 1', { exact: true }).check()
+  const toggle = (row: number) =>
+    grid.getByLabel('Show related teams for row ' + row, { exact: true })
+  await toggle(1).click()
+  const panel = grid.getByRole('region')
+  await expect(panel).toContainText('Design')
+  await toggle(2).click()
+  await expect(panel).toContainText('Engineering')
+  await grid.evaluate((view) => {
+    view.scrollTop = view.scrollHeight
+  })
+  await expect(grid.getByLabel('Select row 500')).toBeVisible()
+  await grid.evaluate((view) => {
+    view.scrollTop = 0
+  })
+  await expect(grid.getByLabel('Select row 1', { exact: true })).toBeChecked()
+  await toggle(2).click()
+  await expect(panel).toHaveCount(0)
+  await toggle(1).press('Enter')
+  await page.keyboard.press('Escape')
+  await expect(panel).toHaveCount(0)
+  await expect(toggle(1)).toBeFocused()
+})
+
+test('studio / read-only foreign key preview and navigation', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--foreign-key&viewMode=story')
+  const panel = page.getByRole('region', { name: 'Related row in teams' })
+  await expect(panel).toContainText('team_id → id')
+  await expect(panel).toContainText('Design')
+  await panel.getByRole('button', { name: 'Open table' }).click()
+  await expect(page.getByRole('gridcell', { name: 'Engineering' })).toBeVisible()
+  await expect(panel).toHaveCount(0)
+})

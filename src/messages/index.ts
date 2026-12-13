@@ -7,6 +7,10 @@ import type { sqlLabels } from './sql.js'
 const common = {
   nullable: 'Nullable',
   defaultValue: 'Default',
+  foreignKey: 'Foreign key to {target}',
+  showRelated: 'Show related {table} for row {row}',
+  relatedRow: 'Related row in {table}',
+  openTable: 'Open table',
   primaryKey: 'Primary key',
   remove: 'Remove',
   openSchema: 'Open database schema',

@@ -1020,3 +1020,89 @@ dialog.draft::backdrop {
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
+.cell .foreign,
+.cell .resolve svg {
+  color: light-dark(#1766cb, #83baff);
+}
+.cell .resolve {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  width: 24px;
+  margin-right: 4px;
+}
+.cell .resolve svg {
+  margin: 0;
+}
+.cell .resolve:is(:hover, [aria-expanded="true"]) {
+  background: color-mix(in srgb, #388cff 18%, transparent);
+}
+.detail {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+.related {
+  position: sticky;
+  left: 0;
+  width: var(--width, 100%);
+  height: var(--preview-height, auto);
+  padding: 8px 12px;
+  background: color-mix(in srgb, #388cff 5%, var(--bg));
+  border-bottom: 1px solid var(--line);
+  overflow: auto;
+}
+.related .bar {
+  padding: 0 0 8px;
+  flex-wrap: wrap;
+  border: none;
+  background: transparent;
+}
+.related .grow {
+  color: var(--muted);
+  min-width: max-content;
+}
+.related-data {
+  overflow: auto;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.related-data .skeleton {
+  position: relative;
+  z-index: auto;
+  overflow: hidden;
+}
+.related-data .skeleton span {
+  flex: 1;
+  padding-left: 10px;
+  border: none;
+}
+.related-data .skeleton span::before {
+  width: min(var(--length), 80%);
+  height: 10px;
+}
+.related-data .skeleton > div:last-child {
+  border: none;
+}
+.related-data:not(:has(table, .skeleton)) {
+  padding: 16px;
+  color: var(--muted);
+}
+.related-data table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.related-data :is(th, td) {
+  padding: 7px 10px;
+  max-width: 320px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.related-data th {
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
