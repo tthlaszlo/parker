@@ -53,6 +53,7 @@ function operatorSelect(label: string, captions: string[]) {
 export function filterPanel(
   ctx: Context,
   fields: string[],
+  types: string[],
   initial: Filter[],
   apply: (next: Filter[]) => void,
   openSql?: (draft: Filter[]) => void,
@@ -78,11 +79,23 @@ export function filterPanel(
       join.value = f?.join ?? 'AND'
       connection.replaceChildren(join)
     }
-    const col = select(fields, l.column)
+    const name = f?.column ?? fields[0]
+    const col = button(
+      name,
+      () =>
+        ctx.run(async () => {
+          const { openColumnPicker } = await import('./column-picker')
+          openColumnPicker(ctx, col, fields, types)
+        }),
+      'filter-column mono',
+      l.column,
+    )
+    col.value = col.title = name
+    col.ariaHasPopup = 'listbox'
+    col.ariaExpanded = 'false'
     const op = operatorSelect(l.operator, captions)
     const value = input(l.value, f?.value)
     if (f) {
-      col.value = f.column
       op.value = f.op
     }
     function change() {
@@ -107,12 +120,13 @@ export function filterPanel(
   }
   function readFilters() {
     return Array.from(form.querySelectorAll('.bar'), (row): Filter => {
-      const [column, op] = row.querySelectorAll<HTMLSelectElement>(':scope > select')
+      const column = row.querySelector<HTMLButtonElement>('.filter-column')
+      const op = row.querySelector<HTMLSelectElement>('.operator')
       const join = row.querySelector<HTMLSelectElement>('.filter-join select')
       return {
         join: join?.value === 'OR' ? 'OR' : 'AND',
-        column: column.value,
-        op: op.value,
+        column: column?.value ?? fields[0],
+        op: op?.value ?? '=',
         value: row.querySelector<HTMLInputElement>('input:not([hidden])')?.value ?? '',
       }
     }).filter((f) => f.op.startsWith('IS ') || f.value !== '')

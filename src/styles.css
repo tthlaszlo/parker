@@ -826,11 +826,12 @@ main > p,
   padding: 4px 0;
 }
 .filter-join {
+  position: relative;
   width: 60px;
   color: var(--muted);
   text-align: right;
 }
-.filters input {
+.filters .bar > input {
   flex: 1 1 140px;
   max-width: 224px;
   min-width: 100px;
@@ -839,12 +840,104 @@ main > p,
   width: min(176px, 100%);
 }
 .filter-join select {
+  appearance: none;
   width: 100%;
-  padding-inline: 4px;
+  padding: 6px 21px 6px 8px;
 }
-.filters .bar > select:first-of-type {
+.filter-join::after,
+.filter-column::after,
+.filter-column::before {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+.filter-join:has(select)::after,
+.filter-column::after,
+.filter-column::before {
+  content: "";
+}
+.filter-column {
+  position: relative;
   width: min(192px, 100%);
-  font-family: ui-monospace, monospace;
+  height: 32px;
+  padding: 0 28px 0 10px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.filter-column::before {
+  transform: translateY(-100%) rotate(225deg);
+}
+.filter-column::after {
+  transform: translateY(0) rotate(45deg);
+}
+.column-picker {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  width: min(256px, 100vw - 16px);
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px #0002;
+}
+.column-picker:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+.column-picker > div:first-child,
+.column-picker [role="option"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+}
+.column-picker > div:first-child {
+  min-height: 40px;
+  padding-inline: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.column-picker input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  outline: none;
+}
+.column-picker [role="listbox"] {
+  max-height: 320px;
+  overflow: auto;
+  padding: 4px;
+}
+.column-picker [role="option"] {
+  min-height: 32px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.column-picker [role="option"] span,
+.column-picker small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.column-picker small {
+  max-width: 48%;
+  margin-left: auto;
+  color: var(--muted);
+}
+.column-picker [role="status"] {
+  padding: 20px;
+  text-align: center;
+  color: var(--muted);
 }
 .operator:has(selectedcontent),
 .operator::picker(select) {

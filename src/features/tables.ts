@@ -290,6 +290,7 @@ export async function mount(workspace: Context) {
     const { filterButton, clear, update } = filterPanel(
       ctx,
       fields,
+      meta.map((row) => String(row[1] ?? '')),
       filters,
       apply,
       consoleEnabled

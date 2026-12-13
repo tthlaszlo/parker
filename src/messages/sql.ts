@@ -24,6 +24,8 @@ export const sqlLabels = {
   descending: 'Descending',
   clear: 'Clear sorting',
   searchColumn: 'Search column',
+  searchColumns: 'Search columns…',
+  noMatchingColumns: 'No columns found',
   moveUp: 'Move up',
   moveDown: 'Move down',
   browseData: 'Browse data',

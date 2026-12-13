@@ -105,3 +105,14 @@ export const OrFilters: Story = {
     root?.querySelector<HTMLButtonElement>('.filters .primary')?.click()
   },
 }
+
+export const ColumnPicker: Story = {
+  async play(context) {
+    await Filters.play?.(context)
+    const root = context.canvasElement.querySelector('parker-studio')?.shadowRoot
+    root?.querySelector<HTMLButtonElement>('.filter-column')?.click()
+    await waitFor(() => {
+      if (!root?.querySelector('.column-picker:popover-open')) throw Error('Waiting for columns')
+    })
+  },
+}
