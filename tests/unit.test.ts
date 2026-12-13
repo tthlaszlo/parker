@@ -371,3 +371,44 @@ describe('field editor data', () => {
     expect(() => prettyJson('{')).toThrow()
   })
 })
+
+for (const engine of ['postgresql', 'mysql', 'mariadb'] as const) {
+  it('binds filter values and validates operators for ' + engine, () => {
+    const db = dialect({ dialect: engine })
+    const filters = [
+      { column: 'a', op: 'IN', value: "x, O'Brien" },
+      { column: 'b', op: 'IS NULL', value: 'ignored' },
+      { column: 'c', op: 'ILIKE', value: '%text%' },
+      { column: 'd', op: 'IS NOT EMPTY', value: '' },
+    ]
+    const query = db.countRows(t, filters)
+    expect(query.params).toEqual(['x', "O'Brien", '%text%', ''])
+    expect(query.sql).toContain(
+      engine === 'postgresql'
+        ? '"a" IN ($1, $2) AND "b" IS NULL AND "c" ILIKE $3 AND "d" <> $4'
+        : '`a` IN (?, ?) AND `b` IS NULL AND LOWER(`c`) LIKE LOWER(?) AND `d` <> ?',
+    )
+    expect(() => db.countRows(t, [{ column: 'a', op: 'toString', value: '' }])).toThrow()
+  })
+}
+
+it('joins the same bound conditions for counts and pages with SQL precedence', () => {
+  const db = dialect({ dialect: 'postgresql' })
+  const filters = [
+    { column: 'a', op: '=', value: '1', join: 'OR' as const },
+    { column: 'b', op: 'IN', value: '2,3', join: 'OR' as const },
+    { column: 'c', op: 'IS NULL', value: '' },
+  ]
+  for (const statement of [db.countRows(t, filters), db.read(t, ['a'], filters, [], 0, 10)]) {
+    expect(statement.sql).toContain(' WHERE "a" = $1 OR "b" IN ($2, $3) AND "c" IS NULL')
+    expect(statement.params).toEqual(['1', '2', '3'])
+  }
+})
+
+it('binds enum labels intact in IN filters', () => {
+  const values = ['one, two', "O'Brien", '', ' padded ']
+  const db = dialect({ dialect: 'postgresql' })
+  const query = db.countRows(t, [{ column: 'status', op: 'IN', value: values }])
+  expect(query.sql).toContain('"status" IN ($1, $2, $3, $4)')
+  expect(query.params).toEqual(values)
+})

@@ -214,7 +214,7 @@ for (const engine of Object.keys(images) as Engine[]) {
       await expect(cells).toContainText(['gamma', 'beta'])
       await click('Filter')
       await page.getByPlaceholder('Value').fill('1')
-      await click('Apply')
+      await click('Apply filters')
       await expect(cells).toContainText(['beta', 'alpha'])
       await page.evaluate(() => {
         Object.defineProperty(window, 'showSaveFilePicker', { value: undefined })

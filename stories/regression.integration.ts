@@ -291,3 +291,182 @@ test('studio / read-only foreign key preview and navigation', async ({ page }) =
   await expect(page.getByRole('gridcell', { name: 'Engineering' })).toBeVisible()
   await expect(panel).toHaveCount(0)
 })
+
+test('studio / filters stay editable while the grid reloads', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--filters&viewMode=story')
+  const panel = page.getByRole('region', { name: 'Filters' })
+  const remove = panel.getByRole('button', { name: 'Remove filter' })
+  await expect(remove).toBeDisabled()
+  await panel.getByText('Add filter').click()
+  await expect(panel.getByLabel('Filter connection')).toHaveValue('AND')
+  await panel.getByLabel('Operator').first().selectOption('IS NOT NULL')
+  const value = panel.getByRole('textbox')
+  await value.fill('9999')
+  await value.press('Enter')
+  await expect(page.getByText('No rows match these filters')).toBeVisible()
+  await expect(value).toBeFocused()
+  await expect(page.getByRole('button', { name: 'Filter · 2' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  )
+  await page.getByText('Clear filters', { exact: true }).click()
+  await expect(page.getByRole('grid')).toBeVisible()
+  await expect(remove).toBeDisabled()
+  await expect(value).toHaveValue('')
+  await panel.getByLabel('Operator').selectOption('IN')
+  await value.fill('2, 4')
+  await panel.getByText('Apply filters').click()
+  await expect(page.getByText('1–2', { exact: true })).toBeVisible()
+  await panel.getByText('Add filter').click()
+  await remove.first().click()
+  await expect(remove).toBeDisabled()
+  await expect(panel.getByText('where', { exact: true })).toBeVisible()
+  await expect(panel.getByLabel('Operator')).toHaveValue('=')
+})
+
+for (const state of ['filters', 'filters-dark']) {
+  test('studio / operator icons in ' + state, async ({ page }) => {
+    await page.goto(`/iframe.html?id=parker-studio--${state}&viewMode=story`)
+    const operator = page.getByLabel('Operator')
+    await expect(operator.locator('option svg[aria-hidden="true"]')).toHaveCount(14)
+    const selected = operator.locator('selectedcontent svg')
+    await expect(selected).toBeVisible()
+    await operator.click()
+    await expect(operator.locator('option[value="<>"] svg')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(operator).toBeVisible()
+    await expect(operator.locator('option[value="<>"] svg')).toBeHidden()
+    await operator.selectOption('IS EMPTY')
+    await expect(selected).toHaveAttribute('stroke-dasharray', '2 4')
+    await expect(page.getByRole('button', { name: 'Remove filter' })).toBeDisabled()
+  })
+}
+
+test('studio / mixes OR and AND and promotes the first surviving condition', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--or-filters&viewMode=story')
+  const panel = page.getByRole('region', { name: 'Filters' })
+  const joins = panel.getByLabel('Filter connection')
+  await expect(joins).toHaveValue('OR')
+  await expect(page.getByText('1–2', { exact: true })).toBeVisible()
+  await panel.getByText('Add filter').click()
+  await panel.getByRole('textbox').last().fill('3')
+  await panel.getByText('Apply filters').click()
+  await expect(page.getByText('1–1', { exact: true })).toBeVisible()
+  await expect(page.getByText('Field Notes 1', { exact: true })).toBeVisible()
+  await joins.last().selectOption('OR')
+  await panel.getByText('Apply filters').click()
+  await expect(page.getByText('1–3', { exact: true })).toBeVisible()
+  await panel.getByRole('button', { name: 'Remove filter' }).first().click()
+  await expect(joins).toHaveCount(1)
+  await expect(joins).toHaveValue('OR')
+  await expect(panel.getByText('where', { exact: true })).toBeVisible()
+})
+
+test('studio / searches column names and commits only the chosen column', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--column-picker&viewMode=story')
+  const panel = page.getByRole('region', { name: 'Filters' })
+  const column = panel.getByRole('button', { name: 'Column', exact: true })
+  const search = panel.getByRole('combobox', { name: 'Search columns…' })
+  const options = panel.getByRole('listbox').getByRole('option')
+  await expect(search).toBeFocused()
+  await expect(options.first()).toHaveAttribute('aria-selected', 'true')
+  await expect(options.first()).toContainText('integer')
+  await search.fill('integer')
+  await expect(panel.getByText('No columns found')).toBeVisible()
+  await search.fill('AT')
+  await expect(options).toHaveCount(2)
+  await search.press('ArrowDown')
+  await search.press('Enter')
+  await expect(column).toHaveText('created_at')
+  await expect(column).toBeFocused()
+  await column.click()
+  await expect(search).toHaveValue('')
+  await search.press('Escape')
+  await expect(column).toHaveAttribute('aria-expanded', 'false')
+  await expect(column).toHaveText('created_at')
+  await column.click()
+  await options.filter({ hasText: 'name' }).click()
+  await panel.getByPlaceholder('Value').fill('Atlas 2')
+  await panel.getByText('Apply filters').click()
+  await expect(page.getByText('1–1', { exact: true })).toBeVisible()
+  await expect(column).toHaveText('name')
+})
+
+test('studio / selects enum filters and switches value editors', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--enum-filter&viewMode=story')
+  const panel = page.getByRole('region', { name: 'Filters' })
+  const values = panel.getByLabel('Value', { exact: true })
+  const op = panel.getByLabel('Operator')
+  const apply = panel.getByText('Apply filters')
+  await expect(values.locator('option')).toHaveText([
+    'Choose a value',
+    'Active',
+    'Draft',
+    'Archived',
+  ])
+  await values.selectOption('Draft')
+  await apply.click()
+  await expect(page.getByRole('gridcell').first()).toHaveText('2')
+  await expect(values).toHaveValue('Draft')
+  await op.selectOption('IN')
+  await expect(values).toHaveValues(['Draft'])
+  await values.selectOption(['Active', 'Archived'])
+  await apply.click()
+  await expect(page.getByRole('gridcell').first()).toHaveText('1')
+  await expect(page.getByText('Juniper 3', { exact: true })).toBeVisible()
+  await expect(page.getByText('Atlas 2', { exact: true })).toHaveCount(0)
+  await op.selectOption('IS NULL')
+  await expect(values).toBeHidden()
+  await op.selectOption('LIKE')
+  await expect(panel.getByRole('textbox')).toBeVisible()
+  await op.selectOption('=')
+  await expect(values).toHaveValue('Active')
+  await panel.getByRole('button', { name: 'Column', exact: true }).click()
+  await panel.getByRole('option', { name: /owner/ }).click()
+  await expect(panel.getByRole('textbox')).toHaveValue('')
+})
+
+test('studio / keeps filter fields aligned as the panel resizes', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--wrapped-filters&viewMode=story')
+  const studio = page.locator('parker-studio')
+  const rows = studio.locator('.filter-row')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.first().locator('.enum-filter[multiple]')).toBeVisible()
+  for (const [width, lines] of [
+    [1100, 1],
+    [750, 2],
+    [600, 2],
+    [490, 3],
+    [375, 3],
+    [320, 4],
+  ]) {
+    await studio.evaluate((node, width) => {
+      node.style.maxWidth = width + 'px'
+    }, width)
+    const geometry = await rows.evaluateAll((items) =>
+      items.map((row) => {
+        const fields = Array.from(row.children, (node) => node.getBoundingClientRect())
+        return {
+          positions: fields.map((box) => box.left),
+          lines: new Set(fields.map((box) => box.top)).size,
+          removeTop: fields[4].top,
+          firstTop: fields[0].top,
+        }
+      }),
+    )
+    expect(geometry[0].positions).toEqual(geometry[1].positions)
+    for (const row of geometry) {
+      expect(row.lines, 'studio width ' + width).toBe(lines)
+      expect(row.removeTop).toBe(row.firstTop)
+    }
+    const panel = studio.locator('.filters')
+    expect(
+      await panel.evaluate((node) =>
+        [node, ...node.querySelectorAll('.filter-conditions, .filter-row, .filter-actions')].every(
+          (el) => el.scrollWidth <= el.clientWidth,
+        ),
+      ),
+    ).toBe(true)
+    await expect(panel.getByText('Apply filters')).toBeInViewport({ ratio: 1 })
+  }
+})

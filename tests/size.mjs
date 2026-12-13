@@ -31,6 +31,7 @@ check('SQL', sql, 15000)
 check('Initial SQL view', core + grid + sql, 70000)
 for (const name of [
   'add-record',
+  'column-picker',
   'schema',
   'structure',
   'console',

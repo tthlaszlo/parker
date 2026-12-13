@@ -77,3 +77,68 @@ export const ForeignKey: Story = {
     trigger.click()
   },
 }
+
+export const Filters: Story = {
+  async play({ canvasElement }) {
+    const root = canvasElement.querySelector('parker-studio')?.shadowRoot
+    const trigger = await waitFor(() => {
+      const button = root?.querySelector<HTMLButtonElement>('.toolbar button[title="Filter"]')
+      if (!button) throw Error('Waiting for filters')
+      return button
+    })
+    trigger.click()
+  },
+}
+
+export const FiltersDark: Story = { ...Filters, args: { mode: 'dark', narrow: true } }
+
+export const OrFilters: Story = {
+  async play(context) {
+    await Filters.play?.(context)
+    const root = context.canvasElement.querySelector('parker-studio')?.shadowRoot
+    root?.querySelector<HTMLButtonElement>('button[title="Add filter"]')?.click()
+    const join = root?.querySelector<HTMLSelectElement>('.filter-join select')
+    if (join) join.value = 'OR'
+    root?.querySelectorAll<HTMLInputElement>('.filters input').forEach((input, i) => {
+      input.value = String(i + 1)
+    })
+    root?.querySelector<HTMLButtonElement>('.filters .primary')?.click()
+  },
+}
+
+export const ColumnPicker: Story = {
+  async play(context) {
+    await Filters.play?.(context)
+    const root = context.canvasElement.querySelector('parker-studio')?.shadowRoot
+    root?.querySelector<HTMLButtonElement>('.filter-column')?.click()
+    await waitFor(() => {
+      if (!root?.querySelector('.column-picker:popover-open')) throw Error('Waiting for columns')
+    })
+  },
+}
+
+export const EnumFilter: Story = {
+  async play(context) {
+    await ColumnPicker.play?.(context)
+    const root = context.canvasElement.querySelector('parker-studio')?.shadowRoot
+    const options = root?.querySelectorAll<HTMLElement>('.column-picker [role="option"]')
+    Array.from(options ?? [])
+      .find((option) => option.firstElementChild?.textContent === 'status')
+      ?.click()
+  },
+}
+
+export const WrappedFilters: Story = {
+  async play(context) {
+    await EnumFilter.play?.(context)
+    const studio = context.canvasElement.querySelector('parker-studio')
+    if (!studio?.shadowRoot) throw Error('Missing studio')
+    studio.style.maxWidth = '750px'
+    const root = studio.shadowRoot
+    const operator = root.querySelector<HTMLSelectElement>('.operator')
+    if (!operator) throw Error('Missing operator')
+    operator.value = 'IN'
+    operator.dispatchEvent(new Event('change'))
+    root.querySelector<HTMLButtonElement>('button[title="Add filter"]')?.click()
+  },
+}

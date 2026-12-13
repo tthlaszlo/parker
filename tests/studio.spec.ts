@@ -176,9 +176,12 @@ test('reorders columns, sorts and clears inline filters', async ({ page }) => {
   await expect(page.getByRole('gridcell').first()).toHaveText('Ember 240')
   await click('Filter')
   await page.getByPlaceholder('Value').fill('2')
-  await click('Apply')
+  await click('Apply filters')
   await expect(page.getByText('Atlas 2', { exact: true })).toBeVisible()
-  await click('Filter · 1')
+  await expect(page.getByRole('button', { name: 'Filter · 1' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  )
   await click('Clear')
   await expect(page.getByRole('gridcell').first()).toHaveText('Ember 240')
 })
@@ -401,4 +404,45 @@ test('keeps table metadata visible when the host declines SHOW CREATE TABLE', as
   await expect(studio.getByRole('region', { name: 'Indexes' })).toContainText('projects_name_idx')
   await studio.getByRole('button', { name: 'Data', exact: true }).click()
   await expect(studio.getByText('Field Notes 1', { exact: true })).toBeVisible()
+})
+
+test('keeps the filter panel and toolbar mounted during overlapping grid reads', async ({
+  page,
+}) => {
+  const studio = page.locator('parker-studio')
+  await studio.evaluate((node) => {
+    const host = node as import('../src').ParkerStudio
+    const config = host.config
+    const query = config?.queryFn
+    if (!config || !query) throw Error('Missing fixture')
+    host.config = {
+      ...config,
+      queryFn: async (sql, params, options) => {
+        if (Object.values(params)[0] === '42') {
+          await new Promise<void>((resolve) =>
+            host.addEventListener('release', () => resolve(), { once: true }),
+          )
+          throw Error('Stale request')
+        }
+        return query(sql, params, options)
+      },
+    }
+  })
+  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  const input = page.getByPlaceholder('Value')
+  const field = await input.elementHandle()
+  const sort = await page.getByRole('button', { name: 'Sort by' }).elementHandle()
+  await input.fill('42')
+  await input.press('Enter')
+  await expect(page.locator('main [aria-busy=true] .skeleton')).toBeVisible()
+  await expect(page.getByRole('grid')).toHaveCount(0)
+  await expect(input).toBeFocused()
+  await input.fill('2')
+  await input.press('Enter')
+  await expect(page.getByText('Atlas 2', { exact: true })).toBeVisible()
+  await studio.dispatchEvent('release')
+  await expect(page.getByRole('alert')).toBeEmpty()
+  await expect(page.locator('.table-loader')).toHaveCount(0)
+  expect(await field?.evaluate((node) => node.isConnected)).toBe(true)
+  expect(await sort?.evaluate((node) => node.isConnected)).toBe(true)
 })

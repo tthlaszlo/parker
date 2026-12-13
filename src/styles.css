@@ -814,26 +814,280 @@ main > p,
   padding: 0 12px;
 }
 .filters {
+  container: filters / inline-size;
+  display: flex;
+  flex-direction: column;
   overflow: auto;
-  max-height: 42%;
+  max-height: max(42%, min(210px, 65%));
   flex: none;
   padding: 6px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
+.filter-conditions {
+  overflow: auto;
+  min-height: 40px;
+}
 .filters .bar {
   border: none;
   padding: 4px 0;
 }
-.filters input {
+.filter-row {
+  display: grid;
+  grid-template-columns: 60px minmax(0, 192px) 176px minmax(0, 224px) 31px;
+  grid-template-areas: "join column operator value remove";
+  align-items: start;
+  gap: 6px;
+}
+.filter-row > * {
+  min-width: 0;
+}
+.filter-row > :not(.icon) {
+  width: 100%;
+  min-height: 32px;
+}
+.filter-join {
+  grid-area: join;
+  position: relative;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: end;
+}
+.filter-row .operator {
+  grid-area: operator;
+}
+.filter-row > input,
+.filter-row .enum-filter {
+  grid-area: value;
+}
+.filter-row > .icon {
+  grid-area: remove;
+}
+@container filters (width < 540px) {
+  .filters .filter-row {
+    grid-template-columns: 60px minmax(0, 1fr) minmax(0, 1fr) 31px;
+    grid-template-areas:
+      "join column column remove"
+      "operator operator value value";
+    padding-block: 8px;
+  }
+  .filters .filter-row + .filter-row {
+    border-top: 1px solid var(--line);
+  }
+  .filter-row:has(> [hidden]) .operator {
+    grid-column: 1 / -1;
+  }
+}
+@container filters (width < 430px) {
+  .filter-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .filter-actions .grow {
+    display: none;
+  }
+  .filter-actions:not(:has(.grow + .with-icon)) > button:first-child {
+    grid-column: 1 / -1;
+  }
+}
+@container filters (width < 360px) {
+  .filters .filter-row {
+    grid-template-columns: 60px minmax(0, 1fr) 31px;
+    grid-template-areas:
+      "join column remove"
+      "operator operator operator"
+      "value value value";
+  }
+}
+@container filters (width < 250px) {
+  .filter-actions .with-icon {
+    grid-column: 1 / -1;
+  }
+  .filter-actions button {
+    min-width: 0;
+    padding-inline: 3px;
+  }
+}
+@container filters (width < 190px) {
+  .filters .filter-row {
+    grid-template-columns: minmax(0, 1fr) 31px;
+    grid-template-areas:
+      "join remove"
+      "column column"
+      "operator operator"
+      "value value";
+  }
+  .filter-join {
+    justify-content: start;
+  }
+  .filter-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.filter-join select {
+  appearance: none;
+  width: 100%;
+  padding: 6px 21px 6px 8px;
+}
+.filter-join::after,
+.filter-column::after,
+.filter-column::before {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+.filter-join:has(select)::after,
+.filter-column::after,
+.filter-column::before {
+  content: "";
+}
+.filter-column {
+  grid-area: column;
+  position: relative;
+  height: 32px;
+  padding: 0 28px 0 10px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.filter-column::before {
+  transform: translateY(-100%) rotate(225deg);
+}
+.filter-column::after {
+  transform: translateY(0) rotate(45deg);
+}
+.column-picker {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  width: min(256px, 100vw - 16px);
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px #0002;
+}
+.column-picker:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+.column-picker > div:first-child,
+.column-picker [role="option"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+}
+.column-picker > div:first-child {
+  min-height: 40px;
+  padding-inline: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.column-picker input {
   flex: 1;
-  min-width: 100px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  outline: none;
 }
-.filters select {
+.column-picker [role="listbox"] {
+  max-height: 320px;
+  overflow: auto;
+  padding: 4px;
+}
+.column-picker [role="option"] {
+  min-height: 32px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.column-picker [role="option"] span,
+.column-picker small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.column-picker small {
   max-width: 48%;
+  margin-left: auto;
+  color: var(--muted);
 }
-.filters select:where(:first-child) {
-  min-width: min(160px, 100%);
+.column-picker [role="status"] {
+  padding: 20px;
+  text-align: center;
+  color: var(--muted);
+}
+.enum-filter[multiple] {
+  padding: 4px;
+}
+.enum-filter[multiple] option {
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+.enum-filter:not([multiple]),
+.enum-filter:not([multiple])::picker(select),
+.operator:has(selectedcontent),
+.operator::picker(select) {
+  appearance: base-select;
+}
+.enum-filter:not([multiple])::picker(select),
+.operator::picker(select) {
+  padding: 4px;
+  max-height: min(360px, 60vh);
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 4px 16px #0001;
+}
+.operator selectedcontent,
+.operator:has(selectedcontent) option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.enum-filter:not([multiple]) option,
+.operator:has(selectedcontent) option {
+  padding: 6px 8px;
+  border-radius: 6px;
+  min-height: 32px;
+}
+.enum-filter option::checkmark,
+.operator option::checkmark {
+  order: 1;
+  margin-left: auto;
+}
+.enum-filter:not([multiple]) option:checked,
+.enum-filter option:hover,
+.operator option:checked,
+.operator option:hover {
+  background: color-mix(in srgb, var(--ink) 6%, var(--bg));
+}
+.toolbar .icon:has(.filter-count) {
+  width: auto;
+  padding: 0 6px;
+}
+.filter-count {
+  padding: 2px 6px;
+  border-radius: 7px;
+  background: var(--ink);
+  color: var(--bg);
+}
+.filter-empty {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  text-align: center;
 }
 dialog.draft {
   position: fixed;

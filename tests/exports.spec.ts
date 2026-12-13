@@ -85,7 +85,7 @@ for (const format of ['CSV', 'JSON']) {
     await click('Filter')
     await page.getByLabel('Operator').selectOption('>')
     await page.getByPlaceholder('Value').fill('7')
-    await click('Apply')
+    await click('Apply filters')
     const rank = page.getByRole('columnheader', { name: /^rank\b/ })
     await rank.getByRole('button').click()
     await expect(rank).toHaveAttribute('aria-sort', 'ascending')
