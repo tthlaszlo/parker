@@ -230,6 +230,7 @@ for (const state of ['structure', 'mysql-structure', 'mariadb-structure']) {
 for (const [state, text] of [
   ['default', '<b>Design</b>'],
   ['loading', 'Loading'],
+  ['loading-dark', 'Loading'],
   ['empty', 'No rows'],
   ['error-state', 'Request failed'],
 ]) {
@@ -237,6 +238,16 @@ for (const [state, text] of [
     await page.goto(`/iframe.html?id=parker-related-row--${state}&viewMode=story`)
     const panel = page.getByRole('region', { name: 'Related row in teams' })
     await expect(panel).toContainText(text)
+    const skeleton = panel.locator('.skeleton')
+    if (state.startsWith('loading')) {
+      await expect(panel.getByRole('status')).toHaveText('Loading')
+      await expect(panel.locator('[aria-busy="true"]')).toBeVisible()
+      await expect(skeleton).toBeVisible()
+      await expect(skeleton.locator('div')).toHaveCount(2)
+    } else {
+      await expect(skeleton).toHaveCount(0)
+      await expect(panel.locator('[aria-busy="true"]')).toHaveCount(0)
+    }
     await panel.getByRole('button', { name: 'Close' }).click()
     await expect(panel).toHaveCount(0)
   })

@@ -216,11 +216,21 @@ export function gridLoader(
 ) {
   const panel = el('section', '', 'table-loader')
   panel.setAttribute('role', 'status')
+  const skeleton = gridSkeleton(
+    Math.ceil(height / 28) + 1,
+    Math.ceil(width / 145) + 1,
+    compact ? 28 : 36,
+  )
+  const badge = el('div', '', 'loading-badge')
+  badge.append(el('span', '', 'spinner'), el('span', l.loading + ' ' + name, 'mono'))
+  panel.append(skeleton, badge)
+  return panel
+}
+
+export function gridSkeleton(rows: number, cols: number, step: number) {
   const skeleton = el('div', '', 'skeleton')
   skeleton.setAttribute('aria-hidden', 'true')
-  skeleton.style.setProperty('--step', compact ? '28px' : '36px')
-  const rows = Math.ceil(height / 28) + 1
-  const cols = Math.ceil(width / 145) + 1
+  skeleton.style.setProperty('--step', step + 'px')
   for (let i = 0; i < rows; i++) {
     const row = el('div')
     for (let j = 0; j < cols; j++) {
@@ -230,8 +240,5 @@ export function gridLoader(
     }
     skeleton.append(row)
   }
-  const badge = el('div', '', 'loading-badge')
-  badge.append(el('span', '', 'spinner'), el('span', l.loading + ' ' + name, 'mono'))
-  panel.append(skeleton, badge)
-  return panel
+  return skeleton
 }

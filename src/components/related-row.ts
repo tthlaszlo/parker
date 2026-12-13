@@ -3,6 +3,7 @@ import type { Reference } from '../dialects/fields'
 import { format, type Localization } from '../messages'
 import { normalize } from '../transport'
 import type { QueryResult } from '../types'
+import { gridSkeleton } from './grid'
 
 export type RelatedRow = {
   source: string
@@ -25,7 +26,11 @@ export function relatedRow(
   const header = bar(title, mapping)
   if (open) header.append(button(l.openTable, open))
   header.append(button('×', close, '', l.close))
-  const body = el('div', l.loading, 'related-data mono')
+  const body = el('div', '', 'related-data mono')
+  const status = el('span', l.loading, 'sr')
+  status.setAttribute('role', 'status')
+  body.append(status, gridSkeleton(2, 3, 34))
+  body.setAttribute('aria-busy', 'true')
   body.setAttribute('aria-live', 'polite')
   panel.append(header, body)
   panel.onkeydown = (event) => {
@@ -53,6 +58,8 @@ export function relatedRow(
       body.replaceChildren(table)
     } catch {
       if (!signal.aborted) body.textContent = l.requestFailed
+    } finally {
+      if (!signal.aborted) body.removeAttribute('aria-busy')
     }
   }
   void render()

@@ -1069,7 +1069,24 @@ dialog.draft::backdrop {
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
-.related-data:not(:has(table)) {
+.related-data .skeleton {
+  position: relative;
+  z-index: auto;
+  overflow: hidden;
+}
+.related-data .skeleton span {
+  flex: 1;
+  padding-left: 10px;
+  border: none;
+}
+.related-data .skeleton span::before {
+  width: min(var(--length), 80%);
+  height: 10px;
+}
+.related-data .skeleton > div:last-child {
+  border: none;
+}
+.related-data:not(:has(table, .skeleton)) {
   padding: 16px;
   color: var(--muted);
 }

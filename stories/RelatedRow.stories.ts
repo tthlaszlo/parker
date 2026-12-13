@@ -42,5 +42,6 @@ export default {
 type Story = StoryObj<Args>
 export const Default: Story = {}
 export const Loading: Story = { args: { state: 'loading' } }
+export const LoadingDark: Story = { args: { state: 'loading', dark: true } }
 export const Empty: Story = { args: { state: 'empty' } }
 export const ErrorState: Story = { args: { state: 'error', dark: true } }
