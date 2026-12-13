@@ -268,13 +268,13 @@ export function sample(extended = false) {
     let data = records.slice()
     const where = plain.split(' WHERE ')[1]?.split(/ ORDER BY | LIMIT /)[0]
     let index = 0
-    where?.split(' AND ').forEach((expr) => {
+    function predicate(expr: string) {
       const [key, op] = expr.replace(/^LOWER\((\w+)\) LIKE/, '$1 ILIKE').split(' ')
       const count = op === 'IS' ? 0 : op === 'IN' ? expr.split(',').length : 1
       const values = args.slice(index, index + count).map(String)
       index += count
       const v = values[0] ?? ''
-      data = data.filter((row) => {
+      return (row: Row) => {
         if (op !== 'IS' && row[key] == null) return false
         const a = String(row[key]),
           cmp = a.localeCompare(v, 'en', { numeric: true })
@@ -302,8 +302,13 @@ export function sample(extended = false) {
           default:
             return expr.endsWith('NOT NULL') ? row[key] != null : row[key] == null
         }
-      })
-    })
+      }
+    }
+    if (where) {
+      // Bind every parameter before short-circuiting the AND groups.
+      const groups = where.split(' OR ').map((group) => group.split(' AND ').map(predicate))
+      data = data.filter((row) => groups.some((group) => group.every((matches) => matches(row))))
+    }
     plain
       .split(' ORDER BY ')[1]
       ?.split(' LIMIT ')[0]

@@ -3,7 +3,7 @@ import { sqlLabels } from '../messages/sql'
 import type { Config, Params, Statement } from '../types'
 import { editorColumns, type Reference } from './fields'
 export type Table = { schema: string; name: string }
-export type Filter = { column: string; op: string; value: string }
+export type Filter = { column: string; op: string; value: string; join?: 'AND' | 'OR' }
 export const operators = {
   '=': 'equals',
   '<>': 'notEquals',
@@ -116,7 +116,12 @@ export function dialect(c: Config) {
       }
       return column + ' ' + f.op + ' ' + bind(f.value)
     })
-    return conditions.length ? ' WHERE ' + conditions.join(' AND ') : ''
+    return conditions
+      .map((condition, i) => {
+        const prefix = i === 0 ? ' WHERE ' : filters[i].join === 'OR' ? ' OR ' : ' AND '
+        return prefix + condition
+      })
+      .join('')
   }
   function countRows(t: Table, filters: Filter[]) {
     return build((bind) => 'SELECT COUNT(*) AS total FROM ' + table(t) + where(filters, bind))

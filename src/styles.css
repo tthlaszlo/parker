@@ -825,8 +825,8 @@ main > p,
   border: none;
   padding: 4px 0;
 }
-.filters .bar > span:first-child {
-  min-width: 48px;
+.filter-join {
+  width: 60px;
   color: var(--muted);
   text-align: right;
 }
@@ -838,7 +838,11 @@ main > p,
 .filters select {
   width: min(176px, 100%);
 }
-.filters select:first-of-type {
+.filter-join select {
+  width: 100%;
+  padding-inline: 4px;
+}
+.filters .bar > select:first-of-type {
   width: min(192px, 100%);
   font-family: ui-monospace, monospace;
 }

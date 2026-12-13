@@ -87,6 +87,8 @@ export const sqlLabels = {
   removeFilter: 'Remove filter',
   where: 'where',
   and: 'and',
+  or: 'or',
+  filterJoin: 'Filter connection',
   noFilteredRows: 'No rows match these filters',
   filterHint: 'Change the filters or clear them to see every row.',
   resetFilters: 'Clear filters',

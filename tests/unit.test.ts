@@ -391,3 +391,16 @@ for (const engine of ['postgresql', 'mysql', 'mariadb'] as const) {
     expect(() => db.countRows(t, [{ column: 'a', op: 'toString', value: '' }])).toThrow()
   })
 }
+
+it('joins the same bound conditions for counts and pages with SQL precedence', () => {
+  const db = dialect({ dialect: 'postgresql' })
+  const filters = [
+    { column: 'a', op: '=', value: '1', join: 'OR' as const },
+    { column: 'b', op: 'IN', value: '2,3', join: 'OR' as const },
+    { column: 'c', op: 'IS NULL', value: '' },
+  ]
+  for (const statement of [db.countRows(t, filters), db.read(t, ['a'], filters, [], 0, 10)]) {
+    expect(statement.sql).toContain(' WHERE "a" = $1 OR "b" IN ($2, $3) AND "c" IS NULL')
+    expect(statement.params).toEqual(['1', '2', '3'])
+  }
+})

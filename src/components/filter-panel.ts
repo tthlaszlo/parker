@@ -66,13 +66,18 @@ export function filterPanel(
   const captions = Object.values(operators).map((key) => l[key])
   function updateRows() {
     for (const [i, row] of Array.from(form.children).entries()) {
-      const label = row.querySelector('span')
-      if (label) label.textContent = i ? l.and : l.where
+      if (i === 0) row.firstElementChild?.replaceChildren(l.where)
       const remove = row.querySelector<HTMLButtonElement>('button.icon')
       if (remove) remove.disabled = form.childElementCount === 1
     }
   }
   function add(f?: Filter) {
+    const connection = el('span', l.where, 'filter-join')
+    if (form.childElementCount) {
+      const join = select(['AND', 'OR'], l.filterJoin, [l.and, l.or])
+      join.value = f?.join ?? 'AND'
+      connection.replaceChildren(join)
+    }
     const col = select(fields, l.column)
     const op = operatorSelect(l.operator, captions)
     const value = input(l.value, f?.value)
@@ -87,7 +92,7 @@ export function filterPanel(
     op.onchange = change
     change()
     const row = bar(
-      el('span'),
+      connection,
       col,
       op,
       value,
@@ -101,9 +106,11 @@ export function filterPanel(
     return value
   }
   function readFilters() {
-    return Array.from(form.querySelectorAll('.bar'), (row) => {
-      const [column, op] = row.querySelectorAll('select')
+    return Array.from(form.querySelectorAll('.bar'), (row): Filter => {
+      const [column, op] = row.querySelectorAll<HTMLSelectElement>(':scope > select')
+      const join = row.querySelector<HTMLSelectElement>('.filter-join select')
       return {
+        join: join?.value === 'OR' ? 'OR' : 'AND',
         column: column.value,
         op: op.value,
         value: row.querySelector<HTMLInputElement>('input:not([hidden])')?.value ?? '',

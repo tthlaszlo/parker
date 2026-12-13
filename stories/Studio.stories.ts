@@ -91,3 +91,17 @@ export const Filters: Story = {
 }
 
 export const FiltersDark: Story = { ...Filters, args: { mode: 'dark', narrow: true } }
+
+export const OrFilters: Story = {
+  async play(context) {
+    await Filters.play?.(context)
+    const root = context.canvasElement.querySelector('parker-studio')?.shadowRoot
+    root?.querySelector<HTMLButtonElement>('button[title="Add filter"]')?.click()
+    const join = root?.querySelector<HTMLSelectElement>('.filter-join select')
+    if (join) join.value = 'OR'
+    root?.querySelectorAll<HTMLInputElement>('.filters input').forEach((input, i) => {
+      input.value = String(i + 1)
+    })
+    root?.querySelector<HTMLButtonElement>('.filters .primary')?.click()
+  },
+}
