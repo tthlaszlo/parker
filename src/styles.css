@@ -842,6 +842,38 @@ main > p,
   width: min(192px, 100%);
   font-family: ui-monospace, monospace;
 }
+.operator:has(selectedcontent),
+.operator::picker(select) {
+  appearance: base-select;
+}
+.operator::picker(select) {
+  padding: 4px;
+  max-height: min(360px, 60vh);
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 4px 16px #0001;
+}
+.operator selectedcontent,
+.operator:has(selectedcontent) option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.operator:has(selectedcontent) option {
+  padding: 6px 8px;
+  border-radius: 6px;
+  min-height: 32px;
+}
+.operator option::checkmark {
+  order: 1;
+  margin-left: auto;
+}
+.operator option:checked,
+.operator option:hover {
+  background: color-mix(in srgb, var(--ink) 6%, var(--bg));
+}
 .toolbar .icon:has(.filter-count) {
   width: auto;
   padding: 0 6px;

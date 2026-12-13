@@ -323,3 +323,21 @@ test('studio / filters stay editable while the grid reloads', async ({ page }) =
   await expect(panel.getByText('where', { exact: true })).toBeVisible()
   await expect(panel.getByLabel('Operator')).toHaveValue('=')
 })
+
+for (const state of ['filters', 'filters-dark']) {
+  test('studio / operator icons in ' + state, async ({ page }) => {
+    await page.goto(`/iframe.html?id=parker-studio--${state}&viewMode=story`)
+    const operator = page.getByLabel('Operator')
+    await expect(operator.locator('option svg[aria-hidden="true"]')).toHaveCount(14)
+    const selected = operator.locator('selectedcontent svg')
+    await expect(selected).toBeVisible()
+    await operator.click()
+    await expect(operator.locator('option[value="<>"] svg')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(operator).toBeVisible()
+    await expect(operator.locator('option[value="<>"] svg')).toBeHidden()
+    await operator.selectOption('IS EMPTY')
+    await expect(selected).toHaveAttribute('stroke-dasharray', '2 4')
+    await expect(page.getByRole('button', { name: 'Remove filter' })).toBeDisabled()
+  })
+}

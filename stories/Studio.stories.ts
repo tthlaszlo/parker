@@ -89,3 +89,5 @@ export const Filters: Story = {
     trigger.click()
   },
 }
+
+export const FiltersDark: Story = { ...Filters, args: { mode: 'dark', narrow: true } }
