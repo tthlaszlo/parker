@@ -6,7 +6,8 @@
       "!!node_modules",
       "!!test-results",
       "!!playwright-report",
-      "!!.github/ISSUE_TEMPLATE"
+      "!!.github/ISSUE_TEMPLATE",
+      "!!storybook-static"
     ]
   },
   "formatter": { "indentStyle": "space", "lineWidth": 100 },

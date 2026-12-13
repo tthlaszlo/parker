@@ -32,6 +32,23 @@ lookup alone cannot establish publishing rights.
    lazy imports and types. Then update the README installation instructions
    and move the unreleased changelog entries under the dated version.
 
+## Storybook
+
+Run `pnpm storybook` and open [Storybook](http://127.0.0.1:6006).
+Use Controls to change the database, theme, read-only mode or width in Studio,
+and row count, density or loading state in Grid. Each render starts with fresh synthetic data.
+The stories never use the playground endpoint.
+
+When changing UI behavior, add or update a state in `stories/*.stories.ts`
+and cover it and an affected neighboring state in `stories/regression.integration.ts`.
+Run `pnpm test:storybook` to build the catalog and test it in Chromium on
+loopback port 6007. This runs in `pnpm check` and CI. The tests check interactions
+and selected layout properties. Review visual changes in the catalog too.
+
+Storybook, its Web Components Vite adapter and the renderer's Lit dependency
+are development tools. They stay outside the library entry point. The initial SQL view measured
+22,015 gzip bytes before setup and 21,928 after rebuilding. Use `pnpm size` after a build to check the current totals.
+
 ## Host callback integration
 
 Run `pnpm test:e2e tests/host.spec.ts` to build Parker and exercise the callback

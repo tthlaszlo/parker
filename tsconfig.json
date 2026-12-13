@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src", "playground", "tests", "*.ts"]
+  "include": ["src", "playground", "tests", "*.ts", ".storybook", "stories"]
 }

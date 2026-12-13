@@ -1,0 +1,194 @@
+import { expect, test } from '@playwright/test'
+
+test('grid / loading', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-grid--loading&viewMode=story')
+  const status = page.getByRole('status')
+  await expect(status).toHaveText('Loading projects')
+  await expect(status.locator('.skeleton')).toBeVisible()
+  await expect(status.locator('.spinner')).toBeVisible()
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
+})
+
+for (const state of ['default', 'empty', 'compact-dark']) {
+  test(`grid / ${state}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=parker-grid--${state}&viewMode=story`)
+    const grid = page.getByRole('grid')
+    const all = grid.getByLabel('Select page')
+    if (state === 'empty') {
+      await expect(all).toBeDisabled()
+      await expect(grid.getByRole('row')).toHaveCount(1)
+      return
+    }
+    await expect(grid.getByText('<b>Atlas</b>')).toBeVisible()
+    const first = grid.getByRole('row').nth(1)
+    await expect(first).toHaveCSS('height', state === 'default' ? '36px' : '28px')
+    await first.getByRole('checkbox').check()
+    await expect(all).toHaveJSProperty('indeterminate', true)
+    await all.check()
+    await expect(all).toBeChecked()
+    if (state === 'compact-dark') {
+      await grid.evaluate((view) => {
+        view.scrollTop = view.scrollHeight
+      })
+      await expect(grid.getByLabel('Select row 500')).toBeChecked()
+      expect(await grid.getByRole('row').count()).toBeLessThan(30)
+    }
+  })
+}
+
+for (const state of ['tables', 'read-only', 'narrow-dark', 'keys']) {
+  test(`studio / ${state}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=parker-studio--${state}&viewMode=story`)
+    const studio = page.locator('parker-studio')
+    if (state === 'keys') {
+      await expect(studio.getByText('forest')).toBeVisible()
+      return
+    }
+    await expect(studio.getByText('Field Notes 1', { exact: true })).toBeVisible()
+    if (state === 'read-only') {
+      await expect(studio.getByText('SQL console', { exact: true })).toHaveCount(0)
+      await studio.getByLabel('Select row 1', { exact: true }).check()
+      await expect(studio.getByRole('button', { name: 'View', exact: true })).toBeVisible()
+      await expect(studio.getByRole('button', { name: /^(Edit|Delete|Duplicate)$/ })).toHaveCount(0)
+    } else if (state === 'narrow-dark') {
+      await expect(studio.locator('.studio')).toHaveAttribute('data-mode', 'dark')
+      await expect(studio).toHaveCSS('width', '375px')
+      expect(await studio.evaluate((node) => node.scrollWidth)).toBeLessThanOrEqual(375)
+    } else {
+      await studio.getByLabel('Select page').check()
+      await expect(studio.getByText('50 selected')).toBeVisible()
+      await studio.getByRole('button', { name: 'Next', exact: true }).click()
+      await expect(studio.getByText('51–100')).toBeVisible()
+      await expect(studio.getByLabel('Select page')).not.toBeChecked()
+    }
+  })
+}
+
+for (const state of ['default', 'dark']) {
+  test(`add record / ${state}`, async ({ page }) => {
+    if (state === 'dark') await page.setViewportSize({ width: 360, height: 580 })
+    await page.goto(`/iframe.html?id=parker-add-record--${state}&viewMode=story`)
+    const dialog = page.getByRole('dialog', { name: 'Add record' })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
+    await expect(dialog.getByLabel('id', { exact: true })).toBeFocused()
+    await dialog.getByLabel('name', { exact: true }).fill('Arbor')
+    await expect(dialog.getByLabel('name mode')).toHaveValue('Value')
+    await dialog.getByLabel('name mode').selectOption('Skip')
+    await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
+    await dialog.getByLabel('name mode').selectOption('Value')
+    await expect(dialog.getByLabel('name', { exact: true })).toHaveValue('Arbor')
+    await expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled()
+    await expect(dialog.getByRole('button', { name: 'Save' })).toBeInViewport()
+    expect(
+      await dialog.locator('fieldset').evaluate((node) => node.scrollWidth <= node.clientWidth),
+    ).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Add record' })).toBeFocused()
+  })
+}
+
+for (const state of [
+  'enum',
+  'foreign-key',
+  'boolean-switch',
+  'date-picker',
+  'timestamp',
+  'integer',
+  'decimal',
+  'json',
+  'text',
+  'uuid',
+  'array-values',
+]) {
+  test(`field editor / ${state}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=parker-field-editor--${state}&viewMode=story`)
+    const editor = page.locator('.field-editor')
+    await expect(editor).toBeVisible()
+    const validate = page.getByRole('button', { name: 'Validate' })
+    const outcome = page.locator('output')
+    switch (state) {
+      case 'enum':
+        await editor.getByRole('combobox').selectOption({ label: 'Active' })
+        await expect(editor.locator('option:checked')).toHaveText('Active')
+        break
+      case 'foreign-key':
+        await editor.getByText('Search teams').click()
+        await editor.getByRole('button', { name: 'Next' }).click()
+        await expect(editor.getByText('Team 21 (#21)')).toBeVisible()
+        await editor.getByPlaceholder('Search teams').fill('engine')
+        await editor.getByText('Engineering (#2)').click()
+        await expect(editor.getByLabel('team_id')).toHaveValue('2')
+        break
+      case 'boolean-switch':
+        await editor.getByRole('switch').click()
+        await expect(editor.getByRole('switch')).not.toBeChecked()
+        break
+      case 'date-picker':
+        await editor.locator('input[type=date]').fill('2026-03-21')
+        break
+      case 'timestamp':
+        await editor.locator('input[type=datetime-local]').fill('2026-03-21T11:25')
+        break
+      case 'integer':
+      case 'decimal':
+        await editor.getByRole('textbox').fill(state === 'integer' ? '3.5' : '1.2.3')
+        await validate.click()
+        await expect(outcome).toHaveText('Invalid value')
+        await editor.getByRole('textbox').fill('9007199254740993')
+        break
+      case 'json':
+        await editor.locator('textarea').fill('{')
+        await validate.click()
+        await expect(outcome).toHaveText('Invalid value')
+        await editor.locator('textarea').fill('{"id":9007199254740993}')
+        await editor.getByRole('button', { name: 'Format JSON' }).click()
+        await expect(editor.locator('textarea')).toHaveValue('{\n  "id": 9007199254740993\n}')
+        break
+      case 'text':
+        await editor.locator('textarea').fill('line one\nline two')
+        break
+      case 'uuid':
+        await editor.getByText('Generate UUID').click()
+        await expect(editor.getByRole('textbox')).toHaveValue(/^[a-f0-9-]{36}$/)
+        break
+      case 'array-values':
+        await editor.getByRole('button', { name: 'Remove' }).first().click()
+        await editor.getByText('Add item').click()
+        await editor.getByRole('textbox').last().fill('blue')
+        await expect(editor.getByRole('textbox')).toHaveCount(2)
+        break
+    }
+    await validate.click()
+    await expect(outcome).toHaveText('Valid')
+  })
+}
+
+test('uses the same editors for a new record, a saved edit and a duplicate', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-add-record--all-fields&viewMode=story')
+  const dialog = page.getByRole('dialog')
+  const status = dialog.getByLabel('status', { exact: true })
+  const settings = dialog.getByLabel('settings', { exact: true })
+  await expect(dialog.getByLabel('id mode', { exact: true })).toBeDisabled()
+  await status.selectOption({ label: 'Draft' })
+  await settings.fill('{invalid')
+  await dialog.getByText('Save', { exact: true }).click()
+  await expect(dialog.getByRole('alert')).toContainText('settings')
+  await page.keyboard.press('Escape')
+  await page.getByLabel('Select row 1', { exact: true }).check()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(settings).toHaveValue(/dark/)
+  await expect(dialog.getByLabel('settings mode')).toHaveValue('Skip')
+  await status.selectOption({ label: 'Archived' })
+  await dialog.getByText('Search teams').click()
+  await dialog.getByText('Engineering (#2)').click()
+  await dialog.getByText('Save', { exact: true }).click()
+  await expect(page.getByRole('row').nth(1)).toContainText('Archived')
+  await page.getByLabel('Select row 1', { exact: true }).check()
+  await page.getByRole('button', { name: 'Duplicate' }).click()
+  await expect(dialog.getByLabel('team_id', { exact: true })).toHaveValue('2')
+  await expect(dialog.getByLabel('status mode')).toHaveValue('Value')
+  await expect(dialog.getByLabel('id mode', { exact: true })).toHaveValue('Skip')
+  await expect(settings).toHaveValue(/dark/)
+})
