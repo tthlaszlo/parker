@@ -116,3 +116,14 @@ export const ColumnPicker: Story = {
     })
   },
 }
+
+export const EnumFilter: Story = {
+  async play(context) {
+    await ColumnPicker.play?.(context)
+    const root = context.canvasElement.querySelector('parker-studio')?.shadowRoot
+    const options = root?.querySelectorAll<HTMLElement>('.column-picker [role="option"]')
+    Array.from(options ?? [])
+      .find((option) => option.firstElementChild?.textContent === 'status')
+      ?.click()
+  },
+}

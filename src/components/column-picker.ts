@@ -64,9 +64,11 @@ export function openColumnPicker(
       const index = rows.length
       row.onpointerenter = () => highlight(index)
       row.onclick = () => {
+        const changed = trigger.value !== name
         trigger.value = name
         trigger.textContent = name
         trigger.title = name
+        if (changed) trigger.dispatchEvent(new Event('change'))
         popup.hidePopover()
         trigger.focus()
       }

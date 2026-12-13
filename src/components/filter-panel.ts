@@ -1,5 +1,6 @@
 import { decorate, pathIcon, tool } from '../core/icons'
 import { bar, button, type Context, el, input, select } from '../core/ui'
+import { fieldFromColumn } from '../dialects/fields'
 import { type Filter, operators } from '../dialects/sql'
 import { labels } from '../messages'
 import { sqlLabels } from '../messages/sql'
@@ -53,7 +54,7 @@ function operatorSelect(label: string, captions: string[]) {
 export function filterPanel(
   ctx: Context,
   fields: string[],
-  types: string[],
+  meta: unknown[][],
   initial: Filter[],
   apply: (next: Filter[]) => void,
   openSql?: (draft: Filter[]) => void,
@@ -64,6 +65,7 @@ export function filterPanel(
   const panel = el('section', '', 'filters')
   panel.setAttribute('aria-label', l.filters)
   const form = el('div')
+  const types = meta.map((row) => String(row[1] ?? ''))
   const captions = Object.values(operators).map((key) => l[key])
   function updateRows() {
     for (const [i, row] of Array.from(form.children).entries()) {
@@ -94,42 +96,78 @@ export function filterPanel(
     col.ariaHasPopup = 'listbox'
     col.ariaExpanded = 'false'
     const op = operatorSelect(l.operator, captions)
-    const value = input(l.value, f?.value)
-    if (f) {
-      op.value = f.op
+    if (f) op.value = f.op
+    const text = input(l.value)
+    const menu = select([], l.value)
+    menu.className = 'enum-filter'
+    const placeholder = new Option(l.chooseValue, '')
+    function columnChanged(initial?: Filter) {
+      const field = meta[fields.indexOf(col.value)]
+      const choices = field && fieldFromColumn(field).choices
+      text.value = typeof initial?.value === 'string' ? initial.value : ''
+      menu.replaceChildren(placeholder)
+      for (const choice of choices ?? []) menu.add(new Option(choice || '""', choice))
+      menu.selectedIndex = menu.multiple ? -1 : 0
+      change()
+      if (initial && !menu.hidden) {
+        const selected = Array.isArray(initial.value) ? initial.value : [initial.value]
+        for (const option of menu.options) {
+          if (option !== placeholder && selected.includes(option.value)) option.selected = true
+        }
+      }
     }
     function change() {
-      value.hidden = op.value.startsWith('IS ')
-      value.placeholder = op.value === 'IN' ? l.inValues : l.value
+      const multiple = op.value === 'IN'
+      const useMenu = menu.length > 1 && !op.value.includes('LIKE')
+      const control = useMenu ? menu : text
+      const previous = useMenu ? text : menu
+      if (previous.parentElement) previous.replaceWith(control)
+      text.placeholder = multiple ? l.inValues : l.value
+      if (multiple !== menu.multiple) {
+        const index = menu.selectedIndex
+        menu.multiple = multiple
+        placeholder.hidden = multiple
+        if (multiple) placeholder.selected = false
+        else menu.selectedIndex = Math.max(0, index)
+      }
+      control.hidden = op.value.startsWith('IS ')
     }
+    col.onchange = () => columnChanged()
     op.onchange = change
-    change()
     const row = bar(
       connection,
       col,
       op,
-      value,
+      text,
       tool('trash', l.removeFilter, () => {
         row.remove()
         updateRows()
       }),
     )
+    columnChanged(f)
     form.append(row)
     updateRows()
-    return value
+    return menu.parentElement ? menu : text
   }
   function readFilters() {
-    return Array.from(form.querySelectorAll('.bar'), (row): Filter => {
+    const filters: Filter[] = []
+    for (const row of form.querySelectorAll('.bar')) {
       const column = row.querySelector<HTMLButtonElement>('.filter-column')
       const op = row.querySelector<HTMLSelectElement>('.operator')
       const join = row.querySelector<HTMLSelectElement>('.filter-join select')
-      return {
+      const menu = row.querySelector<HTMLSelectElement>('.enum-filter:not([hidden])')
+      const text = row.querySelector<HTMLInputElement>('input:not([hidden])')
+      if (!column || !op || text?.value === '' || (menu && menu.selectedIndex <= 0)) continue
+      filters.push({
         join: join?.value === 'OR' ? 'OR' : 'AND',
-        column: column?.value ?? fields[0],
-        op: op?.value ?? '=',
-        value: row.querySelector<HTMLInputElement>('input:not([hidden])')?.value ?? '',
-      }
-    }).filter((f) => f.op.startsWith('IS ') || f.value !== '')
+        column: column.value,
+        op: op.value,
+        value: menu?.multiple
+          ? Array.from(menu.selectedOptions, (option) => option.value)
+          : (menu?.value ?? text?.value ?? ''),
+      })
+    }
+    return filters
   }
   function toggleFilters() {
     if (panel.isConnected) panel.remove()
@@ -139,7 +177,7 @@ export function filterPanel(
         else add()
       }
       filterButton.closest('.toolbar')?.after(panel)
-      form.querySelector<HTMLInputElement>('input:not([hidden])')?.focus()
+      form.querySelector<HTMLElement>('input:not([hidden]), .enum-filter:not([hidden])')?.focus()
     }
     filterButton.setAttribute('aria-expanded', String(panel.isConnected))
   }

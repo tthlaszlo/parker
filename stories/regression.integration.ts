@@ -391,3 +391,37 @@ test('studio / searches column names and commits only the chosen column', async 
   await expect(page.getByText('1–1', { exact: true })).toBeVisible()
   await expect(column).toHaveText('name')
 })
+
+test('studio / selects enum filters and switches value editors', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--enum-filter&viewMode=story')
+  const panel = page.getByRole('region', { name: 'Filters' })
+  const values = panel.getByLabel('Value', { exact: true })
+  const op = panel.getByLabel('Operator')
+  const apply = panel.getByText('Apply filters')
+  await expect(values.locator('option')).toHaveText([
+    'Choose a value',
+    'Active',
+    'Draft',
+    'Archived',
+  ])
+  await values.selectOption('Draft')
+  await apply.click()
+  await expect(page.getByRole('gridcell').first()).toHaveText('2')
+  await expect(values).toHaveValue('Draft')
+  await op.selectOption('IN')
+  await expect(values).toHaveValues(['Draft'])
+  await values.selectOption(['Active', 'Archived'])
+  await apply.click()
+  await expect(page.getByRole('gridcell').first()).toHaveText('1')
+  await expect(page.getByText('Juniper 3', { exact: true })).toBeVisible()
+  await expect(page.getByText('Atlas 2', { exact: true })).toHaveCount(0)
+  await op.selectOption('IS NULL')
+  await expect(values).toBeHidden()
+  await op.selectOption('LIKE')
+  await expect(panel.getByRole('textbox')).toBeVisible()
+  await op.selectOption('=')
+  await expect(values).toHaveValue('Active')
+  await panel.getByRole('button', { name: 'Column', exact: true }).click()
+  await panel.getByRole('option', { name: /owner/ }).click()
+  await expect(panel.getByRole('textbox')).toHaveValue('')
+})

@@ -404,3 +404,11 @@ it('joins the same bound conditions for counts and pages with SQL precedence', (
     expect(statement.params).toEqual(['1', '2', '3'])
   }
 })
+
+it('binds enum labels intact in IN filters', () => {
+  const values = ['one, two', "O'Brien", '', ' padded ']
+  const db = dialect({ dialect: 'postgresql' })
+  const query = db.countRows(t, [{ column: 'status', op: 'IN', value: values }])
+  expect(query.sql).toContain('"status" IN ($1, $2, $3, $4)')
+  expect(query.params).toEqual(values)
+})

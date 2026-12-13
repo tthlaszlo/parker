@@ -3,7 +3,7 @@ import { sqlLabels } from '../messages/sql'
 import type { Config, Params, Statement } from '../types'
 import { editorColumns, type Reference } from './fields'
 export type Table = { schema: string; name: string }
-export type Filter = { column: string; op: string; value: string; join?: 'AND' | 'OR' }
+export type Filter = { column: string; op: string; value: string | string[]; join?: 'AND' | 'OR' }
 export const operators = {
   '=': 'equals',
   '<>': 'notEquals',
@@ -104,10 +104,12 @@ export function dialect(c: Config) {
         case 'IS NOT EMPTY':
           return column + (f.op === 'IS EMPTY' ? ' = ' : ' <> ') + bind('')
         case 'IN': {
-          const values = f.value
-            .split(',')
-            .map((v) => v.trim())
-            .filter(Boolean)
+          const values = Array.isArray(f.value)
+            ? f.value
+            : f.value
+                .split(',')
+                .map((v) => v.trim())
+                .filter(Boolean)
           if (!values.length) throw Error(l.noValues)
           return column + ' IN (' + values.map(bind).join(', ') + ')'
         }

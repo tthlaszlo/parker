@@ -939,10 +939,24 @@ main > p,
   text-align: center;
   color: var(--muted);
 }
+.filters .enum-filter {
+  width: min(224px, 100%);
+  min-height: 32px;
+}
+.enum-filter[multiple] {
+  padding: 4px;
+}
+.enum-filter[multiple] option {
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+.enum-filter:not([multiple]),
+.enum-filter:not([multiple])::picker(select),
 .operator:has(selectedcontent),
 .operator::picker(select) {
   appearance: base-select;
 }
+.enum-filter:not([multiple])::picker(select),
 .operator::picker(select) {
   padding: 4px;
   max-height: min(360px, 60vh);
@@ -958,15 +972,19 @@ main > p,
   align-items: center;
   gap: 8px;
 }
+.enum-filter:not([multiple]) option,
 .operator:has(selectedcontent) option {
   padding: 6px 8px;
   border-radius: 6px;
   min-height: 32px;
 }
+.enum-filter option::checkmark,
 .operator option::checkmark {
   order: 1;
   margin-left: auto;
 }
+.enum-filter:not([multiple]) option:checked,
+.enum-filter option:hover,
 .operator option:checked,
 .operator option:hover {
   background: color-mix(in srgb, var(--ink) 6%, var(--bg));
