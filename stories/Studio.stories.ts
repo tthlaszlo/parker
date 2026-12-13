@@ -127,3 +127,18 @@ export const EnumFilter: Story = {
       ?.click()
   },
 }
+
+export const WrappedFilters: Story = {
+  async play(context) {
+    await EnumFilter.play?.(context)
+    const studio = context.canvasElement.querySelector('parker-studio')
+    if (!studio?.shadowRoot) throw Error('Missing studio')
+    studio.style.maxWidth = '750px'
+    const root = studio.shadowRoot
+    const operator = root.querySelector<HTMLSelectElement>('.operator')
+    if (!operator) throw Error('Missing operator')
+    operator.value = 'IN'
+    operator.dispatchEvent(new Event('change'))
+    root.querySelector<HTMLButtonElement>('button[title="Add filter"]')?.click()
+  },
+}

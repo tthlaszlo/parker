@@ -425,3 +425,48 @@ test('studio / selects enum filters and switches value editors', async ({ page }
   await panel.getByRole('option', { name: /owner/ }).click()
   await expect(panel.getByRole('textbox')).toHaveValue('')
 })
+
+test('studio / keeps filter fields aligned as the panel resizes', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--wrapped-filters&viewMode=story')
+  const studio = page.locator('parker-studio')
+  const rows = studio.locator('.filter-row')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.first().locator('.enum-filter[multiple]')).toBeVisible()
+  for (const [width, lines] of [
+    [1100, 1],
+    [750, 2],
+    [600, 2],
+    [490, 3],
+    [375, 3],
+    [320, 4],
+  ]) {
+    await studio.evaluate((node, width) => {
+      node.style.maxWidth = width + 'px'
+    }, width)
+    const geometry = await rows.evaluateAll((items) =>
+      items.map((row) => {
+        const fields = Array.from(row.children, (node) => node.getBoundingClientRect())
+        return {
+          positions: fields.map((box) => box.left),
+          lines: new Set(fields.map((box) => box.top)).size,
+          removeTop: fields[4].top,
+          firstTop: fields[0].top,
+        }
+      }),
+    )
+    expect(geometry[0].positions).toEqual(geometry[1].positions)
+    for (const row of geometry) {
+      expect(row.lines, 'studio width ' + width).toBe(lines)
+      expect(row.removeTop).toBe(row.firstTop)
+    }
+    const panel = studio.locator('.filters')
+    expect(
+      await panel.evaluate((node) =>
+        [node, ...node.querySelectorAll('.filter-conditions, .filter-row, .filter-actions')].every(
+          (el) => el.scrollWidth <= el.clientWidth,
+        ),
+      ),
+    ).toBe(true)
+    await expect(panel.getByText('Apply filters')).toBeInViewport({ ratio: 1 })
+  }
+})

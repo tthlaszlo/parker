@@ -64,7 +64,7 @@ export function filterPanel(
   const filterButton = tool('filter', l.filter, toggleFilters)
   const panel = el('section', '', 'filters')
   panel.setAttribute('aria-label', l.filters)
-  const form = el('div')
+  const form = el('div', '', 'filter-conditions')
   const types = meta.map((row) => String(row[1] ?? ''))
   const captions = Object.values(operators).map((key) => l[key])
   function updateRows() {
@@ -144,6 +144,7 @@ export function filterPanel(
         updateRows()
       }),
     )
+    row.classList.add('filter-row')
     columnChanged(f)
     form.append(row)
     updateRows()
@@ -196,6 +197,7 @@ export function filterPanel(
     button(l.clearFilters, clear),
     button(l.applyFilters, () => apply(readFilters()), 'primary'),
   )
+  controls.classList.add('filter-actions')
   panel.append(form, controls)
   panel.onkeydown = (e) => {
     if (e.key === 'Escape') {
