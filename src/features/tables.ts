@@ -1,3 +1,4 @@
+import { filterPanel } from '../components/filter-panel'
 import { grid, gridLoader } from '../components/grid'
 import { relatedRow } from '../components/related-row'
 import { decorate, tool } from '../core/icons'
@@ -55,7 +56,7 @@ function queries(send: Context['send']) {
 
 type Relation = Table & { view: boolean }
 
-function tableLoader(ctx: Context, name: string) {
+function tableLoader(ctx: Context, name: string, keepFilters = false) {
   const { main } = ctx
   const panel = gridLoader(
     ctx.i18n,
@@ -65,7 +66,8 @@ function tableLoader(ctx: Context, name: string) {
     main.clientHeight,
   )
   for (const node of Array.from(main.children)) {
-    if (!node.classList.contains('toolbar')) node.remove()
+    if (node.matches('.toolbar') || (keepFilters && node.matches('.filters'))) continue
+    node.remove()
   }
   main.append(panel)
   return panel
@@ -280,72 +282,120 @@ export async function mount(workspace: Context) {
       offset = 0
     if (hidden.size === fields.length) hidden.clear()
     let layout = fields.slice()
-    async function render(loader?: HTMLElement) {
-      ctx.signal.throwIfAborted()
-      const pending = loader ?? loading(ctx.i18n)
-      if (!loader) main.replaceChildren(pending)
+    function apply(next: Filter[]) {
+      filters = next
+      offset = 0
+      run(render)
+    }
+    const { filterButton, clear, update } = filterPanel(
+      ctx,
+      fields,
+      filters,
+      apply,
+      consoleEnabled
+        ? (draft) => {
+            const { names, order } = projection()
+            ctx.console(db.read(t, names, draft, order, 0, size))
+          }
+        : undefined,
+    )
+    function projection() {
       const names = layout.filter((n) => !hidden.has(n) || keys.includes(n))
       const order = sort.concat(
         keys
           .filter((k) => !sort.some((s) => s.column === k))
           .map((column) => ({ column, desc: false })),
       )
-      const statement = db.read(t, names, filters, order, offset, size + 1)
-      const { columns, rows } = await query(statement, names)
+      return { names, order }
+    }
+    const insert = tool('plus', l.addRecord, () => {})
+    insert.classList.add('insert')
+    const columnsButton = tool('columns', l.columns, () => {})
+    const download = tool('download', l.export, () => {})
+    const upload = tool('upload', l.import, () => {})
+    const sql = tool('terminal', l.openSql, () => {})
+    let showStructure: () => void
+    const sortButton = tool('sort', l.sortBy, () => {
+      const form = el('div', '', 'stack')
+      const col = select(fields, l.sortBy),
+        direction = select([l.ascending, l.descending], l.direction)
+      if (sort.length) {
+        col.value = sort[0].column
+        direction.selectedIndex = Number(sort[0].desc)
+      }
+      form.append(
+        bar(col, direction),
+        button(l.clear, () => {
+          form.closest('dialog')?.close()
+          sort = []
+          offset = 0
+          run(render)
+        }),
+      )
+      dialog(
+        ctx,
+        l.sortBy,
+        form,
+        async () => {
+          sort = [{ column: col.value, desc: direction.selectedIndex === 1 }]
+          offset = 0
+          await render()
+        },
+        l.apply,
+        sortButton,
+      )
+    })
+
+    function updateToolbar() {
+      if (!main.contains(filterButton)) {
+        const top = header(
+          false,
+          () => {},
+          () => showStructure(),
+        )
+        if (editable) top.append(insert)
+        top.append(filterButton, columnsButton, sortButton)
+        if (flags?.export !== false) top.append(download)
+        if (editable && flags?.import !== false) top.append(upload)
+        if (consoleEnabled) top.append(sql)
+        top.append(tool('refresh', l.refresh, ctx.refresh))
+        if (top.parentElement !== main) main.prepend(top)
+      }
+      update(filters.length)
+      columnsButton.textContent = hidden.size ? count('hiddenColumns', hidden.size) : l.columns
+      decorate(columnsButton, 'columns')
+      columnsButton.classList.toggle('active', !!hidden.size)
+      sortButton.classList.toggle('active', !!sort.length)
+    }
+    async function render(loader?: HTMLElement) {
+      ctx.signal.throwIfAborted()
+      const pending = loader ?? tableLoader(ctx, t.name, true)
+      pending.setAttribute('aria-busy', 'true')
+      download.disabled = sql.disabled = true
+      const { names, order } = projection()
+      let statement: Statement
+      let result: ReturnType<typeof normalize>
+      try {
+        statement = db.read(t, names, filters, order, offset, size + 1)
+        result = await query(statement, names)
+      } catch (error) {
+        if (!main.contains(pending)) return
+        if (!loader)
+          pending.replaceWith(bar(tool('refresh', l.retryTable, () => run(render), true)))
+        throw error
+      }
       if (!main.contains(pending)) return
+      state.set(pref, JSON.stringify(filters))
+      const { columns, rows } = result
       const data = rows.slice(0, size)
       const visible = layout.filter((n) => columns.includes(n)).filter((n) => !hidden.has(n))
       const selected = new Set<number>()
-      const top = header(false, () => {}, structure)
-      if (editable) {
-        const insert = tool('plus', l.addRecord, () => openRecord())
-        insert.classList.add('insert')
-        top.append(insert)
-      }
-      const filterButton = tool(
-        'filter',
-        filters.length ? count('activeFilters', filters.length) : l.filter,
-        filter,
-      )
-      const columnsButton = tool(
-        'columns',
-        hidden.size ? count('hiddenColumns', hidden.size) : l.columns,
-        columnsDialog,
-      )
-      filterButton.classList.toggle('active', !!filters.length)
-      columnsButton.classList.toggle('active', !!hidden.size)
-      const sortButton = tool('sort', l.sortBy, () => {
-        const form = el('div', '', 'stack')
-        const col = select(fields, l.sortBy),
-          direction = select([l.ascending, l.descending], l.direction)
-        if (sort.length) {
-          col.value = sort[0].column
-          direction.selectedIndex = Number(sort[0].desc)
-        }
-        form.append(
-          bar(col, direction),
-          button(l.clear, () => {
-            form.closest('dialog')?.close()
-            sort = []
-            offset = 0
-            run(render)
-          }),
-        )
-        dialog(
-          ctx,
-          l.sortBy,
-          form,
-          async () => {
-            sort = [{ column: col.value, desc: direction.selectedIndex === 1 }]
-            offset = 0
-            await render()
-          },
-          l.apply,
-          sortButton,
-        )
-      })
-      sortButton.classList.toggle('active', !!sort.length)
-      top.append(filterButton, columnsButton, sortButton)
+      showStructure = structure
+      insert.onclick = () => openRecord()
+      columnsButton.onclick = columnsDialog
+      sql.onclick = () => ctx.console(statement)
+      download.disabled = sql.disabled = false
+      updateToolbar()
       const range = el(
         'span',
         data.length
@@ -393,7 +443,7 @@ export async function mount(workspace: Context) {
       function openRecord(index?: number, editing = false) {
         run(async () => {
           const { recordDialog } = await import('../components/add-record')
-          if (!main.contains(top) || ctx.root.querySelector('dialog[open]')) return
+          if (!main.contains(filterButton) || ctx.root.querySelector('dialog[open]')) return
           const initial = new Map<string, unknown>()
           if (index !== undefined) {
             for (const [j, name] of columns.entries()) initial.set(name, data[index][j])
@@ -405,7 +455,7 @@ export async function mount(workspace: Context) {
                 value: String(value),
               }))
               const result = await query(db.read(t, missing, filters, [], 0, 1), missing)
-              if (!main.contains(top) || ctx.root.querySelector('dialog[open]')) return
+              if (!main.contains(filterButton) || ctx.root.querySelector('dialog[open]')) return
               if (!result.rows.length) throw Error(l.noRows)
               for (const [j, name] of result.columns.entries()) initial.set(name, result.rows[0][j])
             }
@@ -582,123 +632,56 @@ export async function mount(workspace: Context) {
           columnsButton,
         )
       }
-      function filter() {
-        const previous = main.querySelector('.filters')
-        filterButton.setAttribute('aria-expanded', String(!previous))
-        if (previous) {
-          previous.remove()
-          return
-        }
-        const panel = el('section', '', 'filters')
-        panel.setAttribute('aria-label', l.filters)
-        const form = el('div')
-        function add(f?: Filter) {
-          const col = select(fields, l.column),
-            op = select(
-              ['=', '<>', '<', '>', '<=', '>=', 'LIKE', 'IS NULL', 'IS NOT NULL'],
-              l.operator,
-            ),
-            value = input(l.value, f?.value)
-          if (f) {
-            col.value = f.column
-            op.value = f.op
-          }
-          op.onchange = () => {
-            value.disabled = op.value.startsWith('IS ')
-          }
-          value.disabled = op.value.startsWith('IS ')
-          const row = bar(
-            col,
-            op,
-            value,
-            button(l.remove, () => row.remove()),
-          )
-          form.append(row)
-        }
-        if (filters.length) filters.forEach(add)
-        else add()
-        function readFilters() {
-          return Array.from(form.querySelectorAll('.bar'), (row) => ({
-            column: row.querySelectorAll('select')[0].value,
-            op: row.querySelectorAll('select')[1].value,
-            value: row.querySelector('input')?.value ?? '',
-          }))
-        }
-        function apply(next: Filter[]) {
-          filters = next
-          state.set(pref, JSON.stringify(filters))
-          offset = 0
-          run(render)
-        }
-        const controls = bar(
-          button(l.addCondition, () => add()),
-          el('span', '', 'grow'),
-        )
-        if (consoleEnabled)
-          controls.append(
-            button(l.openSql, () =>
-              run(() => ctx.console(db.read(t, names, readFilters(), order, 0, size))),
-            ),
-          )
-        controls.append(
-          button(l.clearFilters, () => apply([])),
-          button(l.apply, () => apply(readFilters()), 'primary'),
-        )
-        panel.append(form, controls)
-        panel.onkeydown = (e) => {
-          if (e.key === 'Escape') {
-            filterButton.click()
-            filterButton.focus()
-          }
-          if (e.key === 'Enter' && e.target instanceof HTMLInputElement) apply(readFilters())
-        }
-        top.after(panel)
-        form.querySelector('input')?.focus()
-      }
       const indexes = visible.map((n) => columns.indexOf(n))
       const displayed = data.map((row) => indexes.map((i) => row[i]))
-      if (flags?.export !== false)
-        top.append(
-          tool('download', l.export, () =>
-            run(async () => {
-              const conditions = filters
-              const ordering = order.map((item) => ({ ...item }))
-              const current = selected.size
-                ? displayed.filter((_, i) => selected.has(i))
-                : displayed
-              ;(await import('./files')).exportDialog(
-                ctx,
-                visible,
-                current,
-                async function* (signal) {
-                  const request = transport(c, signal)
-                  for (let start = 0; ; start += 500) {
-                    const statement = db.read(t, visible, conditions, ordering, start, 500)
-                    const result = await request({ type: 'query', ...statement })
-                    const batch = normalize(result, visible)
-                    const positions = visible.map((name) => batch.columns.indexOf(name))
-                    if (batch.rows.length && positions.includes(-1)) throw Error(l.noColumns)
-                    if (batch.rows.length)
-                      yield batch.rows.map((row) => positions.map((i) => row[i]))
-                    if (batch.rows.length < 500) return
-                  }
-                },
-              )
-            }),
+      download.onclick = () =>
+        run(async () => {
+          const conditions = filters
+          const ordering = order.map((item) => ({ ...item }))
+          const current = selected.size ? displayed.filter((_, i) => selected.has(i)) : displayed
+          ;(await import('./files')).exportDialog(ctx, visible, current, async function* (signal) {
+            const request = transport(c, signal)
+            for (let start = 0; ; start += 500) {
+              const statement = db.read(t, visible, conditions, ordering, start, 500)
+              const result = await request({ type: 'query', ...statement })
+              const batch = normalize(result, visible)
+              const positions = visible.map((name) => batch.columns.indexOf(name))
+              if (batch.rows.length && positions.includes(-1)) throw Error(l.noColumns)
+              if (batch.rows.length) yield batch.rows.map((row) => positions.map((i) => row[i]))
+              if (batch.rows.length < 500) return
+            }
+          })
+        })
+      upload.onclick = () =>
+        run(async () => {
+          ;(await import('./files')).importDialog(ctx, fields, (records) =>
+            execute(records.map((r) => db.write(t, 'INSERT', r))),
+          )
+        })
+      if (sort.length) {
+        const columns = sort.map((s) => s.column + (s.desc ? ' ↓' : ' ↑')).join(', ')
+        footer.prepend(
+          button(
+            columns + ' ×',
+            () => {
+              sort = []
+              run(render)
+            },
+            '',
+            format(l.clearSort, { columns }),
           ),
         )
-      if (editable && flags?.import !== false)
-        top.append(
-          tool('upload', l.import, () =>
-            run(async () => {
-              ;(await import('./files')).importDialog(ctx, fields, (records) =>
-                execute(records.map((r) => db.write(t, 'INSERT', r))),
-              )
-            }),
-          ),
+      }
+      if (!data.length && filters.length && !offset) {
+        const empty = el('section', '', 'filter-empty')
+        empty.append(
+          el('strong', l.noFilteredRows),
+          el('span', l.filterHint),
+          button(l.resetFilters, clear),
         )
-      if (consoleEnabled) top.append(tool('terminal', l.openSql, () => ctx.console(statement)))
-      top.append(tool('refresh', l.refresh, ctx.refresh))
+        pending.replaceWith(empty, footer)
+        return
+      }
       const view = grid(ctx.i18n, visible, displayed, {
         keys,
         references: visible.map((name) => fieldFromColumn(meta[fields.indexOf(name)]).reference),
@@ -735,21 +718,6 @@ export async function mount(workspace: Context) {
           run(render)
         },
       })
-      if (sort.length) {
-        const columns = sort.map((s) => s.column + (s.desc ? ' ↓' : ' ↑')).join(', ')
-        footer.prepend(
-          button(
-            columns + ' ×',
-            () => {
-              sort = []
-              run(render)
-            },
-            '',
-            format(l.clearSort, { columns }),
-          ),
-        )
-      }
-      if (top.parentElement !== main) main.prepend(top)
       pending.replaceWith(actions, view, footer)
       actions.hidden = true
     }

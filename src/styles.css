@@ -825,15 +825,40 @@ main > p,
   border: none;
   padding: 4px 0;
 }
+.filters .bar > span:first-child {
+  min-width: 48px;
+  color: var(--muted);
+  text-align: right;
+}
 .filters input {
-  flex: 1;
+  flex: 1 1 140px;
+  max-width: 224px;
   min-width: 100px;
 }
 .filters select {
-  max-width: 48%;
+  width: min(176px, 100%);
 }
-.filters select:where(:first-child) {
-  min-width: min(160px, 100%);
+.filters select:first-of-type {
+  width: min(192px, 100%);
+  font-family: ui-monospace, monospace;
+}
+.toolbar .icon:has(.filter-count) {
+  width: auto;
+  padding: 0 6px;
+}
+.filter-count {
+  padding: 2px 6px;
+  border-radius: 7px;
+  background: var(--ink);
+  color: var(--bg);
+}
+.filter-empty {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  text-align: center;
 }
 dialog.draft {
   position: fixed;

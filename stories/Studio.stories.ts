@@ -77,3 +77,15 @@ export const ForeignKey: Story = {
     trigger.click()
   },
 }
+
+export const Filters: Story = {
+  async play({ canvasElement }) {
+    const root = canvasElement.querySelector('parker-studio')?.shadowRoot
+    const trigger = await waitFor(() => {
+      const button = root?.querySelector<HTMLButtonElement>('.toolbar button[title="Filter"]')
+      if (!button) throw Error('Waiting for filters')
+      return button
+    })
+    trigger.click()
+  },
+}

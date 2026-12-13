@@ -4,6 +4,22 @@ import type { Config, Params, Statement } from '../types'
 import { editorColumns, type Reference } from './fields'
 export type Table = { schema: string; name: string }
 export type Filter = { column: string; op: string; value: string }
+export const operators = {
+  '=': 'equals',
+  '<>': 'notEquals',
+  '>': 'greater',
+  '>=': 'greaterEqual',
+  '<': 'less',
+  '<=': 'lessEqual',
+  LIKE: 'like',
+  ILIKE: 'ilike',
+  'NOT LIKE': 'notLike',
+  IN: 'inList',
+  'IS NULL': 'isNull',
+  'IS NOT NULL': 'notNull',
+  'IS EMPTY': 'isEmpty',
+  'IS NOT EMPTY': 'notEmpty',
+} as const
 export type Sort = { column: string; desc: boolean }
 export function limit(n: number | undefined, fallback = 50) {
   return Number.isSafeInteger(n) && Number(n) > 0 ? Math.min(n as number, 100000) : fallback
@@ -78,9 +94,27 @@ export function dialect(c: Config) {
   }
   function where(filters: Filter[], bind: (value: unknown) => string) {
     const conditions = filters.map((f) => {
-      if (!['=', '<>', '>', '<', '>=', '<=', 'LIKE', 'IS NULL', 'IS NOT NULL'].includes(f.op))
-        throw Error(l.invalidOperator)
-      return id(f.column) + ' ' + f.op + (f.op.startsWith('IS ') ? '' : ' ' + bind(f.value))
+      if (!Object.hasOwn(operators, f.op)) throw Error(l.invalidOperator)
+      const column = id(f.column)
+      switch (f.op) {
+        case 'IS NULL':
+        case 'IS NOT NULL':
+          return column + ' ' + f.op
+        case 'IS EMPTY':
+        case 'IS NOT EMPTY':
+          return column + (f.op === 'IS EMPTY' ? ' = ' : ' <> ') + bind('')
+        case 'IN': {
+          const values = f.value
+            .split(',')
+            .map((v) => v.trim())
+            .filter(Boolean)
+          if (!values.length) throw Error(l.noValues)
+          return column + ' IN (' + values.map(bind).join(', ') + ')'
+        }
+        case 'ILIKE':
+          if (!pg) return 'LOWER(' + column + ') LIKE LOWER(' + bind(f.value) + ')'
+      }
+      return column + ' ' + f.op + ' ' + bind(f.value)
     })
     return conditions.length ? ' WHERE ' + conditions.join(' AND ') : ''
   }

@@ -371,3 +371,23 @@ describe('field editor data', () => {
     expect(() => prettyJson('{')).toThrow()
   })
 })
+
+for (const engine of ['postgresql', 'mysql', 'mariadb'] as const) {
+  it('binds filter values and validates operators for ' + engine, () => {
+    const db = dialect({ dialect: engine })
+    const filters = [
+      { column: 'a', op: 'IN', value: "x, O'Brien" },
+      { column: 'b', op: 'IS NULL', value: 'ignored' },
+      { column: 'c', op: 'ILIKE', value: '%text%' },
+      { column: 'd', op: 'IS NOT EMPTY', value: '' },
+    ]
+    const query = db.countRows(t, filters)
+    expect(query.params).toEqual(['x', "O'Brien", '%text%', ''])
+    expect(query.sql).toContain(
+      engine === 'postgresql'
+        ? '"a" IN ($1, $2) AND "b" IS NULL AND "c" ILIKE $3 AND "d" <> $4'
+        : '`a` IN (?, ?) AND `b` IS NULL AND LOWER(`c`) LIKE LOWER(?) AND `d` <> ?',
+    )
+    expect(() => db.countRows(t, [{ column: 'a', op: 'toString', value: '' }])).toThrow()
+  })
+}
