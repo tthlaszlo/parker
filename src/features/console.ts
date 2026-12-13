@@ -1,11 +1,12 @@
 import { grid } from '../components/grid'
+import { icon, tool } from '../core/icons'
 import { bar, button, type Context, dialog, el, input, loading, select } from '../core/ui'
 import { labels } from '../messages'
 import { consoleLabels } from '../messages/console'
 import { normalize } from '../transport'
 import type { Statement } from '../types'
 export function openConsole(ctx: Context, initial?: Statement) {
-  const { main, send, run, state, config } = ctx
+  const { side, main, send, run, state, config } = ctx
   if (ctx.signal.aborted) return
   const l = labels(config, consoleLabels)
   function parse(value: string) {
@@ -18,11 +19,27 @@ export function openConsole(ctx: Context, initial?: Statement) {
   const kv = ['valkey', 'redis'].includes(config.dialect)
   const editor = el('textarea')
   editor.setAttribute('aria-label', l.editor)
-  editor.value = initial?.sql ?? state.get('draft') ?? (kv ? '["PING"]' : 'SELECT 1')
-  editor.oninput = () => state.set('draft', editor.value)
-  const params = input(l.parameters, JSON.stringify(initial?.params ?? []))
-  const output = el('div', '', 'stack grow')
-  const tools = bar(el('strong', kv ? l.commandConsole : l.sqlConsole))
+  let active =
+    initial || config.features?.snippets === false ? '' : (state.get('activeSnippet') ?? '')
+  const example = kv ? '["PING"]' : 'SELECT 1'
+  const draft = (name: string) =>
+    state.get('draft:' + name) ?? state.get('snippet:' + name) ?? example
+  editor.value = initial?.sql ?? draft(active)
+  editor.oninput = () => state.set('draft:' + active, editor.value)
+  const params = input(
+    l.parameters,
+    initial ? JSON.stringify(initial.params ?? []) : (state.get('params:' + active) ?? '[]'),
+  )
+  params.oninput = () => state.set('params:' + active, params.value)
+  const output = el('div', '', 'stack grow output')
+  output.append(el('div', l.emptyResults, 'empty'))
+  const title = el('strong', active || (kv ? l.commandConsole : l.untitled), 'grow')
+  const tools = bar(title)
+  tools.classList.add('toolbar')
+  const preferences = el('div', '', 'stack preferences')
+  side.append(preferences)
+  const controls = el('div', '', 'segments')
+  if (config.features?.snippets !== false) tools.append(controls)
   const history: string[] = JSON.parse(state.get('history') ?? '[]')
   const historyPicker = select([l.history, ...history], l.history)
   historyPicker.onchange = () => {
@@ -30,14 +47,21 @@ export function openConsole(ctx: Context, initial?: Statement) {
     editor.value = historyPicker.value
     editor.dispatchEvent(new Event('change'))
     params.value = '[]'
+    params.dispatchEvent(new Event('input'))
   }
-  const execute = () =>
+  const execute = (all = false, explain = false) =>
     run(async () => {
-      const text = editor.value.slice(editor.selectionStart, editor.selectionEnd) || editor.value
+      if (output.querySelector('.loading')) return
+      const text =
+        (!all && editor.value.slice(editor.selectionStart, editor.selectionEnd)) || editor.value
       output.replaceChildren(loading(ctx.i18n))
       const data = kv
         ? await send({ type: 'command', args: parse(text) })
-        : await send({ type: 'query', sql: text, params: parse(params.value) })
+        : await send({
+            type: 'query',
+            sql: explain ? 'EXPLAIN ' + text : text,
+            params: parse(params.value),
+          })
       history.unshift(text)
       history.splice(30)
       state.set('history', JSON.stringify(history))
@@ -75,31 +99,109 @@ export function openConsole(ctx: Context, initial?: Statement) {
     editor.style.fontSize = font.value + 'px'
     main.style.setProperty('--editor-size', font.value + 'px')
   }
-  tools.append(button(l.run, execute, 'primary'), font, historyPicker)
-  if (!kv) tools.append(params)
+  font.value = state.get('fontSize') ?? '13'
+  font.addEventListener('change', () => state.set('fontSize', font.value))
+  font.dispatchEvent(new Event('change'))
+  preferences.append(historyPicker, font)
+  if (!kv) {
+    params.title = l.parameters
+    preferences.prepend(params)
+    tools.append(
+      button(l.explain, () => execute(false, true)),
+      button(l.runAll, () => execute(true)),
+    )
+  }
+  const runButton = tool('run', l.run, () => execute(), true)
+  runButton.classList.add('primary')
+  tools.append(runButton)
   if (config.features?.snippets !== false) {
     const names = () =>
       [...state.keys()].filter((k) => k.startsWith('snippet:')).map((k) => k.slice(8))
-    const list = select([l.snippets, ...names()], l.snippets)
-    list.onchange = () => {
-      if (list.selectedIndex) editor.value = state.get('snippet:' + list.value) ?? ''
+    const list = el('div', '', 'list')
+    list.setAttribute('aria-label', l.snippets)
+    const search = input(l.searchSnippets)
+    const box = el('div', '', 'search')
+    box.append(icon('search'), search)
+    function load(name: string) {
+      active = name
+      state.set('activeSnippet', name)
+      title.textContent = name || l.untitled
+      editor.value = draft(name)
+      params.value = state.get('params:' + name) ?? '[]'
       editor.dispatchEvent(new Event('change'))
+      editor.dispatchEvent(new Event('input'))
+      draw()
     }
-    tools.append(
+    const remove = tool('trash', l.deleteSnippet, () => {
+      dialog(
+        ctx,
+        l.deleteSnippet,
+        el('p', active),
+        () => {
+          state.delete('snippet:' + active)
+          state.delete('draft:' + active)
+          state.delete('params:' + active)
+          load('')
+        },
+        l.delete,
+      )
+    })
+    function uniqueName() {
+      let n = 1
+      while (names().includes(l.untitled + ' ' + n)) n++
+      return l.untitled + ' ' + n
+    }
+    function draw() {
+      remove.disabled = !active
+      list.replaceChildren()
+      for (const name of ['', ...names()]) {
+        const caption = name || l.untitled
+        if (!caption.toLowerCase().includes(search.value.toLowerCase())) continue
+        const item = tool('terminal', caption, () => load(name), true)
+        item.classList.toggle('active', name === active)
+        list.append(item)
+      }
+    }
+    search.oninput = draw
+    side.prepend(
+      bar(
+        box,
+        tool('plus', l.newSnippet, () => {
+          const previous = active ? draft('') : editor.value
+          if (previous !== example) {
+            const name = uniqueName()
+            state.set('snippet:' + name, previous)
+            state.set('params:' + name, active ? (state.get('params:') ?? '[]') : params.value)
+          }
+          state.delete('draft:')
+          state.delete('params:')
+          search.value = ''
+          load('')
+        }),
+      ),
       list,
-      button(l.saveSnippet, () => {
-        const field = input(l.snippetName)
+    )
+    controls.append(
+      tool('save', l.saveSnippet, () => {
+        const field = input(l.snippetName, active)
         dialog(ctx, l.saveSnippet, field, () => {
-          const name = field.value
+          const name = field.value.trim()
           if (!name) return
-          if (!names().includes(name)) list.add(new Option(name, name))
           state.set('snippet:' + name, editor.value)
+          state.delete('draft:' + name)
+          state.set('params:' + name, params.value)
+          active = name
+          state.set('activeSnippet', name)
+          title.textContent = name
+          draw()
         })
       }),
+      remove,
     )
+    draw()
   }
   editor.onkeydown = (e) => {
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    if (!e.repeat && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault()
       execute()
     }
@@ -108,6 +210,6 @@ export function openConsole(ctx: Context, initial?: Statement) {
   editor.focus()
   if (!kv)
     run(async () => {
-      ;(await import('./editor')).enhance(ctx, editor, tools)
+      ;(await import('./editor')).enhance(ctx, editor, preferences)
     })
 }

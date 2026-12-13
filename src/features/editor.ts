@@ -15,6 +15,7 @@ export function enhance(ctx: Context, textarea: HTMLTextAreaElement, tools: HTML
   const pg = ctx.config.dialect === 'postgresql'
   const view = new EditorView({
     parent: host,
+    root: textarea.getRootNode() as ShadowRoot,
     doc: textarea.value,
     extensions: [
       EditorView.contentAttributes.of({ 'aria-label': l.editor }),
@@ -42,7 +43,7 @@ export function enhance(ctx: Context, textarea: HTMLTextAreaElement, tools: HTML
   textarea.hidden = true
   textarea.after(host)
   host.onkeydown = (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter')
+    if (!e.repeat && (e.ctrlKey || e.metaKey) && e.key === 'Enter')
       textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true }))
   }
   const bindings = select(['Default', 'Vim', 'Emacs'], l.keybindings, [
@@ -52,14 +53,21 @@ export function enhance(ctx: Context, textarea: HTMLTextAreaElement, tools: HTML
   ])
   bindings.onchange = () =>
     ctx.run(async () => {
+      const selected = bindings.value
       const extension =
         bindings.value === 'Vim'
           ? (await import('@replit/codemirror-vim')).vim()
           : bindings.value === 'Emacs'
             ? (await import('@replit/codemirror-emacs')).emacs()
             : []
+      if (!host.isConnected || selected !== bindings.value) return
+      ctx.state.set('bindings', selected)
       view.dispatch({ effects: keys.reconfigure(extension) })
     })
+  if (ctx.state.has('bindings')) {
+    bindings.value = ctx.state.get('bindings') ?? 'Default'
+    bindings.dispatchEvent(new Event('change'))
+  }
   textarea.onchange = () =>
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: textarea.value } })
   tools.append(
@@ -67,6 +75,7 @@ export function enhance(ctx: Context, textarea: HTMLTextAreaElement, tools: HTML
     button(l.formatSql, () =>
       ctx.run(async () => {
         const { format } = await import('sql-formatter')
+        if (!host.isConnected) return
         try {
           textarea.value = format(textarea.value, {
             language: pg ? 'postgresql' : ctx.config.dialect === 'mysql' ? 'mysql' : 'mariadb',

@@ -1,4 +1,11 @@
 export const consoleLabels = {
+  untitled: 'Untitled snippet',
+  searchSnippets: 'Search snippets',
+  newSnippet: 'New snippet',
+  deleteSnippet: 'Delete snippet',
+  emptyResults: 'Run a query to see results',
+  runAll: 'Run all',
+  explain: 'Explain',
   editor: 'Editor',
   parameters: 'Parameters (JSON)',
   commandConsole: 'Command · JSON arguments',

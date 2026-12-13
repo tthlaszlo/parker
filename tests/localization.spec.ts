@@ -92,7 +92,7 @@ test('keeps language, selection, dialogs and lazy editors local to each instance
   await expect(de.getByRole('alert')).toContainText('Ungültiges JSON')
   await en.getByText('Console').click()
   await expect(en.locator('.cm-content')).toHaveAccessibleName('Editor')
-  await expect(en.getByLabel('Snippets')).not.toContainText('demo')
+  await expect(en.getByLabel('Snippets', { exact: true })).not.toContainText('demo')
   await expect(de.getByRole('button', { name: 'Ausführen' })).toBeVisible()
 })
 
