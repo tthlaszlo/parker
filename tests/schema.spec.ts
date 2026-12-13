@@ -123,6 +123,7 @@ test('supports keyboard review and dismissal in a narrow dark workspace', async 
   await page.getByLabel('Theme', { exact: true }).selectOption('dark')
   await expect(page.locator('.studio')).toHaveAttribute('data-mode', 'dark')
   const launch = page.getByRole('button', { name: 'Create table' })
+  await expect(launch).toBeEnabled()
   await launch.press('Enter')
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByLabel('Table name')).toBeFocused()
