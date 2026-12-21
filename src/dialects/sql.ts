@@ -30,7 +30,7 @@ export function dialect(c: Config) {
     q = pg ? '"' : '`',
     p = c.parameters ?? { style: pg ? 'numbered' : 'qmark' }
   const id = (s: string) => q + s.replaceAll(q, q + q) + q
-  const table = (t: Table) => id(t.schema) + '.' + id(t.name)
+  const table = (t: Table) => (t.schema ? id(t.schema) + '.' + id(t.name) : id(t.name))
   function build(fn: (bind: (v: unknown) => string) => string): Statement {
     const values: unknown[] = []
     const raw = fn((v) => {

@@ -1,5 +1,5 @@
 import type { consoleLabels } from './console.js'
-import type { fileLabels } from './files.js'
+import type { csvLabels, fileLabels } from './files.js'
 import type { inlineLabels } from './inline.js'
 import type { keyLabels } from './keys.js'
 import type { schemaLabels } from './schema.js'
@@ -92,6 +92,7 @@ type Text = typeof common &
   typeof schemaLabels &
   typeof keyLabels &
   typeof consoleLabels &
+  typeof csvLabels &
   typeof fileLabels
 type Count = keyof typeof counts
 export type PluralForms = Partial<Record<Intl.LDMLPluralRule, string>>

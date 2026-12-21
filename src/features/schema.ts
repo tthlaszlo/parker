@@ -420,6 +420,17 @@ export function editSchema(
   name.readOnly = action === 'alterView'
   body.append(field(title, name))
   if (current?.schema) body.prepend(el('strong', format(l.schema, { name: current.schema })))
+  if (action === 'createTable' && ctx.config.features?.import !== false) {
+    const fromCsv = button(l.createCsv, () =>
+      ctx.run(async () => {
+        const { createCsv } = await import('./create-csv')
+        if (ctx.signal.aborted || !dialog.open) return
+        dialog.close()
+        createCsv(ctx, current?.schema ?? '', catalog.label)
+      }),
+    )
+    body.append(fromCsv)
+  }
   const reviewInfo = el('div')
   if (destructive) {
     if (!current) return

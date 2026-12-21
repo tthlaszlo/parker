@@ -46,6 +46,7 @@ for (const state of ['tables', 'read-only', 'narrow-dark', 'keys']) {
     }
     await expect(studio.getByText('Field Notes 1', { exact: true })).toBeVisible()
     if (state === 'read-only') {
+      await expect(studio.getByTitle('Create table')).toHaveCount(0)
       await expect(studio.getByText('SQL console', { exact: true })).toHaveCount(0)
       await studio.getByLabel('Select row 1', { exact: true }).check()
       await expect(studio.getByRole('button', { name: 'View', exact: true })).toBeVisible()
@@ -659,4 +660,17 @@ test('studio / selected tables review and reset', async ({ page }) => {
   await expect(page.locator('.bar strong').filter({ hasText: 'Tables (2)' })).toBeVisible()
   await page.getByText('Clear selection', { exact: true }).click()
   await expect(page.locator('.list input:checked')).toHaveCount(0)
+})
+
+test('studio / uneven CSV preview and review', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--create-from-csv&viewMode=story')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('Table name')).toHaveValue('stock')
+  await expect(dialog.getByRole('alert')).toContainText('field count: 1')
+  await expect(dialog.getByText('column_3 TEXT')).toBeVisible()
+  await expect(dialog.getByText('north, west')).toBeVisible()
+  await dialog.getByText('Preview SQL').click()
+  await expect(dialog.locator('pre')).toContainText('"quantity" INTEGER')
+  await dialog.getByText('Cancel').click()
+  await expect(dialog).toHaveCount(0)
 })

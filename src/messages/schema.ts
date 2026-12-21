@@ -1,4 +1,5 @@
 export const schemaLabels = {
+  createCsv: 'Create from CSV',
   columnName: 'Column name',
   dataType: 'Data type',
   none: 'None',

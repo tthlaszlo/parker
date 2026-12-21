@@ -502,3 +502,54 @@ for (const interrupt of [false, true]) {
     },
   )
 }
+
+for (const { fail, stop, expected } of [
+  { fail: 0, stop: 0, expected: 'Import complete' },
+  { fail: 1, stop: 0, expected: 'No inserts confirmed' },
+  { fail: 2, stop: 0, expected: 'Partial import' },
+  { fail: 0, stop: 1, expected: 'No inserts confirmed' },
+  { fail: 0, stop: 2, expected: 'Partial import' },
+]) {
+  test(`CSV creation, fail insert ${fail}, cancel during write ${stop}`, async ({ page }) => {
+    const writes: string[] = []
+    await page.route('**/csv-test', async (route) => {
+      const { sql, params } = route.request().postDataJSON()
+      if (!sql.includes('information_schema.tables')) {
+        writes.push(sql)
+        if (writes.length === 2) expect(params).toEqual(['A', 2, ''])
+        if (writes.length === 3) expect(params).toEqual(['B', 3, null])
+        if (writes.length === stop)
+          await page.getByRole('dialog').getByText('Cancel', { exact: true }).click()
+      }
+      await route.fulfill({
+        json:
+          fail && writes.length === fail + 1
+            ? { ok: false, error: { message: 'fixture' } }
+            : { ok: true, result: [] },
+      })
+    })
+    await page.locator('parker-studio').evaluate((node) => {
+      Object.assign(node, { config: { dialect: 'postgresql', endpoint: '/csv-test' } })
+    })
+    await expect(page.getByText('No tables found.')).toBeVisible()
+    await page.getByTitle('Create table').click()
+    await page.getByText('Create from CSV').click()
+    const d = page.getByRole('dialog')
+    await d.getByLabel('CSV file').setInputFiles({
+      name: 'items.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from('label;quantity;note\nA;2;\nB;3'),
+    })
+    await d.getByLabel('Separator').selectOption(';')
+    await d.getByLabel('Table name').fill('a"b')
+    await d.getByText('Preview SQL').click()
+    await expect(d.locator('pre')).toContainText('CREATE TABLE "a""b"')
+    expect(writes).toHaveLength(0)
+    await d.getByText('Confirm change').click()
+    await expect(d.getByRole('status')).toContainText(expected)
+    if (stop) await expect(d.getByRole('status')).toContainText('Cancelled')
+    expect(writes).toHaveLength(stop || (fail === 1 ? 2 : 3))
+    if (stop === 1) return
+    expect(writes[1]).toBe('INSERT INTO "a""b" ("label", "quantity", "note") VALUES ($1, $2, $3)')
+  })
+}

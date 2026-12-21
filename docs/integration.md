@@ -256,8 +256,16 @@ XLSX uses a separate download with text cells. Parker limits the uncompressed wo
 - `pageSize` defaults to 50 and initializes each table's limit (1–100,000). Click the row range to set the limit and zero-based offset (0–9,007,199,254,640,991), both integers. Sorting and filtering reset the offset. **Refresh data** rereads the current page with its filters and sort. **Refresh schema** reloads the catalog and reopens the table with the host page size. Metadata batches use `batchSizes.tables`, `columns`, `indexes` and `fks`. Views and primary keys are included in table and column discovery.
 - Use `onEvent` for ready and saved events, and `onError` to handle failures. Keep `keepAlive` off unless your framework temporarily detaches the element.
 - Filters, history and snippets are held in memory by default. Disconnecting normally aborts requests. Call `reset()` to discard session data.
-- CSV import accepts up to 1,000 data rows and 5 MB with a matching header. Values are strings.
+- Existing-table CSV import accepts up to 1,000 data rows and 5 MB with a matching header. Values are strings.
 - Use Next batch to page through collection values. Enter commands as JSON arrays such as `["GET","app:theme"]`.
+
+## Create from CSV
+
+Choose **Create table → Create from CSV** in a writable SQL workspace with schema editing and import enabled. Both `readOnly` and `schemaReadOnly` block this action. Enforce CREATE and INSERT privileges at the endpoint. The parser loads on demand. Files are limited to 5 MB, 1,000 data rows and 1,000 columns.
+
+Edit the suggested filename stem and check the first 20 rows. Choose UTF-8, Windows-1252 or UTF-16LE, header mode, comma, semicolon, tab or pipe, and doubled or backslash-escaped quotes. Blank headers and extra fields get positional names such as `column_3`. Width warnings compare rows to the first record. Missing fields bind NULL. Explicit empty fields stay empty strings. Canonical signed 32-bit integers infer INTEGER across all present values. Other columns use TEXT.
+
+Review the CREATE statement and parameterized INSERT template for the active schema (connection default for an empty catalog). Confirmation sends CREATE once and then one request per row. Cancel stops after the current request. The counter shows confirmed inserts. A failed request may have committed, so inspect the database before resuming manually. Parker never retries writes or removes the table. Use **Open table** after confirmed creation to reload the catalog.
 
 ## Workspace requests and state
 

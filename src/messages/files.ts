@@ -15,3 +15,22 @@ export const fileLabels = {
   downloadSize: 'Download exceeds 16 MiB. Narrow the filter or use a streaming destination.',
   excelCell: 'Unsupported Excel cell',
 }
+export const csvLabels = {
+  encoding: 'Encoding',
+  separator: 'Separator',
+  quoteEscape: 'Quote escaping',
+  doubled: 'Doubled quotes',
+  backslash: 'Backslash',
+  headerRow: 'First row is a header',
+  tabSeparator: 'Tab',
+  uneven: 'Rows with a different field count: {count}. Missing fields become NULL.',
+  seed: 'Seed data',
+  creating: 'Creating table…',
+  inserted: 'Confirmed inserts: {done} / {total}',
+  emptyCsvTable: 'Table created. No inserts confirmed.',
+  partialCsv: 'Table created. Partial import.',
+  csvDone: 'Import complete.',
+  csvStopped: 'Cancelled.',
+  csvFailure: 'Request failed. Verify the last write before continuing.',
+  stopPending: 'Stopping after this request…',
+}

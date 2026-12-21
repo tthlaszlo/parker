@@ -423,3 +423,32 @@ export const DropSelected: Story = {
     drop.click()
   },
 }
+
+export const CreateFromCsv: Story = {
+  async play({ canvasElement }) {
+    const root = canvasElement.querySelector('parker-studio')?.shadowRoot
+    const action = await waitFor(() => {
+      const b = root?.querySelector<HTMLButtonElement>('button[title="Create table"]:enabled')
+      if (!b) throw Error('Waiting for CSV creation')
+      return b
+    })
+    action.click()
+    const csv = await waitFor(() => {
+      const button = Array.from(root?.querySelectorAll('dialog button') ?? []).find(
+        (b) => b.textContent === 'Create from CSV',
+      )
+      if (!(button instanceof HTMLButtonElement)) throw Error('Waiting for CSV option')
+      return button
+    })
+    csv.click()
+    const file = await waitFor(() => {
+      const control = root?.querySelector<HTMLInputElement>('dialog input[type=file]')
+      if (!control) throw Error('Waiting for file input')
+      return control
+    })
+    const transfer = new DataTransfer()
+    transfer.items.add(new File(['label,quantity\nAtlas,2,"north, west"\nOrbit,3'], 'stock.csv'))
+    file.files = transfer.files
+    file.dispatchEvent(new Event('change'))
+  },
+}
