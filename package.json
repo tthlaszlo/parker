@@ -65,7 +65,7 @@
     "sql-formatter": "^15.10.0",
     "storybook": "^11.0.5",
     "typescript": "~7.0.2",
-    "vite": "^8.4.2",
+    "vite": "^8.4.4",
     "vitest": "^4.0.0"
   }
 }
