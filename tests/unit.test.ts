@@ -412,3 +412,15 @@ it('binds enum labels intact in IN filters', () => {
   expect(query.sql).toContain('"status" IN ($1, $2, $3, $4)')
   expect(query.params).toEqual(values)
 })
+
+it('stages multiple cells and drops only reverted fields', async () => {
+  const { Drafts } = await import('../src/features/drafts')
+  const drafts = new Drafts()
+  drafts.stage(1, 'label', null, '')
+  drafts.stage(1, 'quantity', 3, null)
+  expect(Object.fromEntries(drafts.rows.get(1) ?? [])).toEqual({ label: '', quantity: null })
+  drafts.stage(1, 'quantity', 3, '3')
+  expect(Object.fromEntries(drafts.rows.get(1) ?? [])).toEqual({ label: '' })
+  drafts.stage(1, 'label', null, null)
+  expect(drafts.rows.size).toBe(0)
+})

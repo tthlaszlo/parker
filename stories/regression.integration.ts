@@ -470,3 +470,11 @@ test('studio / keeps filter fields aligned as the panel resizes', async ({ page 
     await expect(panel.getByText('Apply filters')).toBeInViewport({ ratio: 1 })
   }
 })
+
+test('studio / inline draft and discard', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--inline-draft&viewMode=story')
+  await expect(page.getByText('Pending title')).toBeVisible()
+  await page.getByText('Discard changes').click()
+  await expect(page.getByText('Field Notes 1', { exact: true })).toBeVisible()
+  await expect(page.getByText('Save changes')).toBeHidden()
+})

@@ -33,7 +33,7 @@ function install() {
     'dist/index.d.ts',
     'dist/react.d.ts',
     'dist/types.d.ts',
-    ...['console', 'files', 'index', 'keys', 'schema', 'sql'].map(
+    ...['console', 'files', 'index', 'inline', 'keys', 'schema', 'sql'].map(
       (file) => `dist/messages/${file}.d.ts`,
     ),
     ...chunks.map(({ file }) => `dist/${file}`),

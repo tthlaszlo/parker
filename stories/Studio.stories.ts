@@ -142,3 +142,22 @@ export const WrappedFilters: Story = {
     root.querySelector<HTMLButtonElement>('button[title="Add filter"]')?.click()
   },
 }
+
+export const InlineDraft: Story = {
+  async play({ canvasElement }) {
+    const root = canvasElement.querySelector('parker-studio')?.shadowRoot
+    const cell = await waitFor(() => {
+      const target = root?.querySelectorAll('[role=gridcell]')[1]
+      if (!target) throw Error('Waiting for cell')
+      return target
+    })
+    cell.dispatchEvent(new MouseEvent('dblclick'))
+    const editor = await waitFor(() => {
+      const area = root?.querySelector('dialog textarea')
+      if (!(area instanceof HTMLTextAreaElement)) throw Error('Waiting for inline editor')
+      return area
+    })
+    editor.value = 'Pending title'
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+  },
+}

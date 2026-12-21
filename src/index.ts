@@ -37,7 +37,7 @@ export class ParkerStudio extends HTMLElement {
     if (!this.controller) this.restart()
   }
   disconnectedCallback() {
-    if (!this.settings?.keepAlive) {
+    if (!this.settings?.keepAlive || this.shadow.querySelector('[data-dirty], .inline-editor')) {
       this.controller?.abort()
       this.controller = undefined
       this.shadow.replaceChildren()

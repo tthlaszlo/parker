@@ -435,6 +435,8 @@ export async function mount(workspace: Context) {
       }
       const identity = (i: number) =>
         Object.fromEntries(keys.map((k) => [k, data[i][columns.indexOf(k)]]))
+      const keyed = (i: number) =>
+        keys.length > 0 && Object.values(identity(i)).every((value) => value != null)
       const execute = async (queries: Statement[]) => {
         if (queries.length === 1) await send({ type: 'query', ...queries[0] })
         else await send({ type: 'transaction', queries })
@@ -479,7 +481,7 @@ export async function mount(workspace: Context) {
         })
       }
       function edit(index: number) {
-        if (editable && keys.length) return openRecord(index, true)
+        if (editable && keyed(index)) return openRecord(index, true)
         const form = el('div', '', 'stack')
         for (const [j, field] of columns.entries()) {
           const row = el('label', field)
@@ -497,11 +499,11 @@ export async function mount(workspace: Context) {
         if (!selected.size) return
         actions.append(el('span', count('selected', selected.size)))
         if (selected.size === 1) {
-          actions.append(button(editable && keys.length ? l.edit : l.view, () => edit(first)))
+          actions.append(button(editable && keyed(first) ? l.edit : l.view, () => edit(first)))
           if (editable && (keys.length || fields.length === columns.length))
             actions.append(button(l.duplicate, () => openRecord(first)))
         }
-        if (editable && keys.length)
+        if (editable && [...selected].every(keyed))
           actions.append(
             button(l.delete, () =>
               dialog(
@@ -683,9 +685,11 @@ export async function mount(workspace: Context) {
         pending.replaceWith(empty, footer)
         return
       }
+      let editor: ReturnType<typeof import('./inline').inline> | undefined
+      const definitions = visible.map((name) => fieldFromColumn(meta[fields.indexOf(name)]))
       const view = grid(ctx.i18n, visible, displayed, {
         keys,
-        references: visible.map((name) => fieldFromColumn(meta[fields.indexOf(name)]).reference),
+        references: definitions.map((field) => field.reference),
         preview(request) {
           const { target, value, signal } = request
           const send = transport(c, AbortSignal.any([ctx.signal, signal]))
@@ -701,7 +705,34 @@ export async function mount(workspace: Context) {
         sortOrder: sort,
         compact: state.get('compact') === 'true',
         types: visible.map((n) => String(meta[fields.indexOf(n)]?.[1] ?? '')),
-        edit: (i) => edit(i),
+        draft: (i, j) => editor?.drafts.rows.get(i)?.get(visible[j]),
+        edit: (i, j, anchor) => {
+          if (
+            !editable ||
+            !keyed(i) ||
+            definitions[j].automatic ||
+            definitions[j].primary ||
+            displayed[i][j] === undefined
+          ) {
+            if (!editor?.drafts.rows.size) edit(i)
+            return
+          }
+          run(async () => {
+            const { inline } = await import('./inline')
+            if (!main.contains(view) || ctx.root.querySelector('dialog[open]')) return
+            editor ??= inline(
+              ctx,
+              view,
+              definitions,
+              displayed,
+              { columns, data },
+              (row, values) =>
+                send({ type: 'query', ...db.write(t, 'UPDATE', values, identity(row)) }),
+              render,
+            )
+            editor.edit(i, j, anchor)
+          })
+        },
         selected,
         select: (i, on) => {
           if (on) selected.add(i)
