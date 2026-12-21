@@ -186,8 +186,8 @@ export const MultipleResults: Story = {
     editor.dispatchEvent(new Event('change'))
     studio.config!.queryFn = async () => ({
       statementResults: [
-        { result: [{ value: 1 }], durationMs: 2 },
-        { error: { message: 'Unknown column: missing' }, durationMs: 1 },
+        { sql: 'SELECT 1', result: [{ value: 1 }], durationMs: 2 },
+        { sql: 'SELECT missing', error: { message: 'Unknown column: missing' }, durationMs: 1 },
         { result: [{ value: 2 }], durationMs: 4 },
       ],
     })

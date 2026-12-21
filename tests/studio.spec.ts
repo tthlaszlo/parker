@@ -197,6 +197,8 @@ test('loads PostgreSQL metadata on demand and manages session snippets', async (
   await expect(page.locator('.cm-content')).toBeVisible()
   await click('Explain')
   await expect(page.getByText('Sample query plan')).toBeVisible()
+  await page.getByText('Request SQL').click()
+  await expect(page.locator('.output code')).toHaveText('EXPLAIN SELECT 1')
   await click('Save snippet')
   await page.getByLabel('Folder/name').fill('sample')
   await click('Save')
@@ -649,4 +651,34 @@ test('cell clipboard handles denied access', async ({ page }) => {
     await page.getByRole('button', { name: 'Dismiss' }).click()
     await expect(page.getByText('Save changes', { exact: true })).toBeHidden()
   }
+})
+
+test('query feedback tracks the submitted draft and stops on connection change', async ({
+  page,
+}) => {
+  await page.getByText('SQL console', { exact: true }).click()
+  const editor = page.locator('.cm-content')
+  await editor.fill('SELECT 42')
+  await page.locator('parker-studio').evaluate((studio) => {
+    const config = (studio as import('../src').ParkerStudio).config!
+    config.queryFn = async () => ({ columns: ['value'], rows: [] })
+  })
+  const output = page.locator('.output')
+  await page.getByText('Run all', { exact: true }).click()
+  await expect(output).toContainText('Rows: 0')
+  await output.getByText('Request SQL').click()
+  await editor.fill('SELECT 99')
+  await expect(output.locator('code')).toHaveText('SELECT 42')
+  await expect(output).toContainText(/Request · [\d,.]+ ms/)
+  await page.locator('parker-studio').evaluate((studio) => {
+    const config = (studio as import('../src').ParkerStudio).config!
+    config.queryFn = () => new Promise(() => {})
+  })
+  await page.getByText('Run all', { exact: true }).click()
+  const timer = output.getByText(/Running · [1-9]/)
+  await expect(timer).toBeVisible()
+  const handle = await timer.elementHandle()
+  await page.getByLabel('Database', { exact: true }).selectOption('valkey')
+  await expect(output).toHaveCount(0)
+  expect(await handle.evaluate((node) => node.parentElement === null)).toBe(true)
 })

@@ -54,25 +54,64 @@ export function openConsole(ctx: Context, initial?: Statement) {
       if (output.querySelector('.loading')) return
       const text =
         (!all && editor.value.slice(editor.selectionStart, editor.selectionEnd)) || editor.value
-      output.replaceChildren(loading(ctx.i18n))
-      const data = kv
-        ? await send({ type: 'command', args: parse(text) })
-        : await send({
-            type: 'query',
-            sql: explain ? 'EXPLAIN ' + text : text,
-            params: parse(params.value),
-          })
+      const sql = explain ? 'EXPLAIN ' + text : text
+      output.replaceChildren()
+      const values = parse(kv ? text : params.value)
+      const started = performance.now()
+      const elapsed = () => ctx.i18n.number(Math.round(performance.now() - started))
+      const timer = el('span')
+      const tick = () => {
+        timer.textContent = format(l.runningTime, { duration: elapsed() })
+      }
+      tick()
+      output.replaceChildren(timer, loading(ctx.i18n))
+      const interval = window.setInterval(tick, 100)
+      const stop = () => {
+        clearInterval(interval)
+        timer.remove()
+      }
+      ctx.signal.addEventListener('abort', stop)
+      let data: Awaited<ReturnType<typeof send>>
+      try {
+        data = await send(
+          kv ? { type: 'command', args: values } : { type: 'query', sql, params: values },
+        )
+        ctx.signal.throwIfAborted()
+      } finally {
+        stop()
+        ctx.signal.removeEventListener('abort', stop)
+      }
+      const duration = format(l.requestTime, { duration: elapsed() })
+      function feedback(view: HTMLElement, entry?: StatementResult) {
+        const info = bar(el('span', duration))
+        if (entry?.durationMs !== undefined)
+          info.append(
+            el('span', format(l.queryDuration, { duration: ctx.i18n.number(entry.durationMs) })),
+          )
+        view.append(info)
+        if (!kv) {
+          const details = el('details')
+          details.append(
+            el('summary', entry?.sql ? l.statementSql : l.requestSql),
+            el('code', entry?.sql || sql),
+          )
+          info.append(details)
+        }
+      }
       history.unshift(text)
       history.splice(30)
       state.set('history', JSON.stringify(history))
       historyPicker.add(new Option(text.slice(0, 80), text), 1)
       if (historyPicker.options.length > 31) historyPicker.remove(31)
       if (kv || (!Array.isArray(data) && !data?.rows && !data?.statementResults)) {
-        output.replaceChildren(el('pre', JSON.stringify(data, null, 2)))
+        output.replaceChildren()
+        feedback(output)
+        output.append(el('pre', JSON.stringify(data, null, 2)))
         return
       }
       if (!data.statementResults) {
         output.replaceChildren()
+        feedback(output)
         renderResult(output, data)
         return
       }
@@ -93,13 +132,7 @@ export function openConsole(ctx: Context, initial?: Statement) {
           if (!view) {
             view = el('div', '', 'stack grow')
             body.replaceChildren(view)
-            if (entry.durationMs !== undefined)
-              view.append(
-                el(
-                  'span',
-                  format(l.queryDuration, { duration: ctx.i18n.number(entry.durationMs) }),
-                ),
-              )
+            feedback(view, entry)
             if (entry.error) view.append(el('pre', entry.error.message || l.requestFailed))
             else renderResult(view, entry.result)
           } else body.replaceChildren(view)
@@ -129,6 +162,7 @@ export function openConsole(ctx: Context, initial?: Statement) {
           }),
         ),
       )
+    controls.append(el('span', format(l.resultRows, { count: ctx.i18n.number(rows.length) })))
     table()
     view.append(controls, panel)
   }

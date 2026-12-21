@@ -256,6 +256,8 @@ Existing single results need no changes. For SQL console requests, `queryFn` may
 }
 ```
 
-Supply a nonempty array in statement order. Each `StatementResult` contains either a standard `QueryResult` in `result` or a display-safe `error.message`. Optional `durationMs` is elapsed time in milliseconds. Optional `sql` identifies the executed statement independently of later editor changes and is currently reserved for query feedback.
+Supply a nonempty array in statement order. Each `StatementResult` contains either a standard `QueryResult` in `result` or a display-safe `error.message`. Optional `durationMs` is elapsed time in milliseconds. Optional `sql` identifies the executed statement independently of later editor changes. The console shows this text under **Statement SQL**. Without it, **Request SQL** shows the entire submitted text, including any selection or EXPLAIN prefix. Parker never splits the batch or substitutes bound parameters.
+
+The running timer and final **Request** duration measure browser time awaiting the host, including transport. All tabs share that duration. **Statement** shows only host-supplied timing. **Rows** counts returned rows, including zero, and stays visible in JSON view. Editing the draft leaves this feedback unchanged.
 
 Each successful tab has its own Table and JSON views and exports only its own rows when export is enabled. Failed tabs show the host message as text. Rerunning clears all tabs. For a single batch failure, reject the callback or return the usual HTTP error envelope. Parker shows one error without inferring which statements ran or rolled back. It never splits or retries the batch.
