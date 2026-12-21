@@ -446,3 +446,60 @@ test('keeps the filter panel and toolbar mounted during overlapping grid reads',
   expect(await field?.evaluate((node) => node.isConnected)).toBe(true)
   expect(await sort?.evaluate((node) => node.isConnected)).toBe(true)
 })
+
+test('Run all keeps ordered results local to one request and clears them on batch failure', async ({
+  page,
+}) => {
+  await page.getByText('SQL console', { exact: true }).click()
+  await expect(page.locator('.cm-content')).toBeVisible()
+  const sql = 'SELECT 1; SELECT 2'
+  await page.locator('.cm-content').fill(sql)
+  await page.locator('parker-studio').evaluate((studio) => {
+    const config = (studio as import('../src').ParkerStudio).config!
+    delete config.queryFn
+    config.endpoint = '/batch'
+  })
+  const requests: string[] = []
+  const first = { result: [{ name: 'Atlas' }], durationMs: 0 }
+  await page.route('**/batch', (route) => {
+    requests.push(route.request().postDataJSON().sql)
+    return route.fulfill({
+      json:
+        requests.length === 2
+          ? { ok: false, error: { message: 'Batch rejected' } }
+          : {
+              ok: true,
+              result: {
+                statementResults: [
+                  first,
+                  requests.length === 1
+                    ? { result: { columns: ['city'], rows: [['Oslo']] }, durationMs: 12.5 }
+                    : { error: { message: '<b>Invalid column</b>' }, durationMs: 3 },
+                ],
+              },
+            },
+    })
+  })
+  const output = page.locator('.output')
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await click('Run all')
+  await expect(output).toContainText('0 ms')
+  await click('JSON')
+  await click('Query 2')
+  await expect(output.getByRole('gridcell')).toHaveText('Oslo')
+  await expect(output).toContainText('12.5 ms')
+  await click('JSON')
+  await expect(output.locator('pre')).toContainText('Oslo')
+  await click('Query 1')
+  await expect(output.locator('pre')).toContainText('Atlas')
+  await click('Run all')
+  await expect(page.getByText('Batch rejected')).toBeVisible()
+  await expect(output).toBeEmpty()
+  await click('Run all')
+  await expect(output).toContainText('Atlas')
+  await click('Query 2 · Error')
+  await expect(output).toContainText('<b>Invalid column</b>')
+  await expect(output).toContainText('3 ms')
+  await expect(output.getByText('Export')).toHaveCount(0)
+  expect(requests).toEqual([sql, sql, sql])
+})

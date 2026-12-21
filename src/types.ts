@@ -14,6 +14,11 @@ export type Result = {
   rowCount?: number
 }
 export type QueryResult = Result | Record<string, unknown>[] | unknown[][]
+export type StatementResult = { durationMs?: number; sql?: string } & (
+  | { result: QueryResult; error?: never }
+  | { error: { message: string }; result?: never }
+)
+export type BatchResult = { statementResults: StatementResult[] }
 export type Options = { signal: AbortSignal; mode: 'array' | 'object' }
 export type ParametersConfig = {
   style: 'qmark' | 'numbered' | 'named' | 'format' | 'custom'
@@ -25,7 +30,7 @@ export interface Config {
   databaseId?: string
   endpoint?: string
   headers?: HeadersInit | (() => HeadersInit | Promise<HeadersInit>)
-  queryFn?: (sql: string, params: Params, options: Options) => Promise<QueryResult>
+  queryFn?: (sql: string, params: Params, options: Options) => Promise<QueryResult | BatchResult>
   transactionFn?: (queries: Statement[], options: Options) => Promise<unknown[]>
   commandFn?: (args: string[], options: Options) => Promise<unknown>
   openExport?: (filename: string, signal: AbortSignal) => Promise<WritableStream<Uint8Array>>
