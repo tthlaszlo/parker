@@ -215,9 +215,28 @@ describe('schema changes', () => {
     const source = { ...t, name: 'source' }
     expect(() => pg.view(t, source, [])).toThrow()
     expect(() => pg.view(t, t, ['id'])).toThrow()
-    expect(() => pg.view(t, source, ['x'], ['id'])).toThrow()
-    expect(pg.view(t, source, ['id', 'x'], ['id'])).toContain('CREATE OR REPLACE VIEW')
-    expect(mysql.view(t, source, ['x'], ['id'])).toContain('CREATE OR REPLACE VIEW')
+    const filters = [
+      { column: 'id', operator: '=', value: "O'Brien" },
+      { column: 'x', operator: 'IS NULL', value: '' },
+    ]
+    expect(pg.view(t, source, ['id'], filters)).toContain(`WHERE "id" = 'O''Brien' AND "x" IS NULL`)
+    expect(mysql.view(t, source, ['id'], filters)).toContain('SQL SECURITY INVOKER')
+    expect(() =>
+      mysql.view(t, source, ['id'], [{ column: 'x', operator: 'OR', value: '1' }]),
+    ).toThrow()
+    expect(pg.replaceView(t, 'SELECT 1', 'OWNER')).toContain('CREATE OR REPLACE VIEW')
+    for (const dialect of ['mysql', 'mariadb'] as const) {
+      const db = schemaDialect({ dialect })
+      expect(db.definition(t).params).toEqual([t.schema, t.name])
+      for (const mode of ['INVOKER', 'DEFINER']) {
+        const sql = db.replaceView(t, 'SELECT 1', mode)
+        const verb = dialect === 'mysql' ? 'CREATE OR REPLACE' : 'ALTER'
+        expect(sql).toContain(`${verb} SQL SECURITY ${mode} VIEW`)
+        expect(sql).not.toContain('DROP')
+      }
+    }
+    expect(() => pg.replaceView(t, 'SELECT 1; DROP VIEW x', 'OWNER')).toThrow()
+    expect(() => pg.replaceView(t, 'SELECT 1', 'security_invoker=true')).toThrow()
   })
 })
 
