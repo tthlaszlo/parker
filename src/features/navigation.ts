@@ -48,7 +48,7 @@ export function navigation(
   }
   const top = bar(
     el('span', config.databaseId || config.dialect, 'mono grow'),
-    tool('refresh', l.reload, () => {
+    tool('refresh', l.refreshSchema, () => {
       state.delete('catalog')
       ctx.refresh()
     }),

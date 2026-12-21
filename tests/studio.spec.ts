@@ -11,6 +11,20 @@ test('virtualizes and pages rows', async ({ page }) => {
   await page.getByText('Structure', { exact: true }).click()
   await expect(page.getByRole('table', { name: 'Columns' })).toContainText('PK')
 })
+test('deleting the last page returns to the preceding range', async ({ page }) => {
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await click('1–50')
+  await page.getByLabel('Limit', { exact: true }).fill('1')
+  await page.getByLabel('Offset', { exact: true }).fill('239')
+  await click('Apply')
+  await expect(page.getByText('240–240')).toBeVisible()
+  await page.getByLabel('Select row 1', { exact: true }).check()
+  await click('Delete')
+  await page.getByRole('dialog').getByText('Delete', { exact: true }).click()
+  await expect(page.getByText('239–239')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeDisabled()
+})
+
 test('edits a row with explicit save', async ({ page }) => {
   await page.getByLabel('Select row 1', { exact: true }).check()
   await page.getByText('Edit', { exact: true }).click()
@@ -56,6 +70,7 @@ test('uses the HTTP contract in read-only mode', async ({ page }) => {
         dialect: 'mysql',
         databaseId: 'sandbox',
         endpoint: '/fixture',
+        pageSize: 17,
         features: { readOnly: true },
       },
     })
@@ -64,6 +79,17 @@ test('uses the HTTP contract in read-only mode', async ({ page }) => {
   await expect(page.getByText('Add record')).toHaveCount(0)
   await expect(page.getByText('Console')).toHaveCount(0)
   expect(requests).toHaveLength(3)
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await click('1–1')
+  await expect(page.getByLabel('Limit', { exact: true })).toHaveValue('17')
+  await click('Cancel')
+  await click('Refresh data')
+  await expect.poll(() => requests.length).toBe(4)
+  expect(requests[3]).toBe(requests[2])
+  await expect(page.getByText('732', { exact: true })).toBeVisible()
+  await click('Refresh schema')
+  await expect.poll(() => requests.length).toBe(7)
+  expect(requests.slice(4)).toEqual(requests.slice(0, 3))
 })
 test('discards late results after a connection change', async ({ page }) => {
   await page.locator('parker-studio').evaluate(async (node) => {
@@ -170,10 +196,14 @@ test('reorders columns, sorts and clears inline filters', async ({ page }) => {
   await page.getByRole('button', { name: 'Move down' }).first().click()
   await click('Apply')
   await expect(page.getByRole('columnheader').first()).toContainText('name')
+  await click('Next')
+  await expect(page.getByText('51–100')).toBeVisible()
   await click('Sort by')
   await page.getByLabel('Direction').selectOption('Descending')
   await click('Apply')
   await expect(page.getByRole('gridcell').first()).toHaveText('Ember 240')
+  await click('Next')
+  await expect(page.getByText('51–100')).toBeVisible()
   await click('Filter')
   await page.getByPlaceholder('Value').fill('2')
   await click('Apply filters')
@@ -460,6 +490,11 @@ test('inline stage, cancel, guard navigation and read back', async ({ page }) =>
   await editor.press('Shift+Enter')
   await editor.pressSequentially('Second')
   await editor.press('Enter')
+  for (const name of ['1–50', 'Refresh data', 'Refresh schema']) {
+    await page.getByRole('button', { name, exact: true }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(page.getByText('First Second')).toHaveText('First\nSecond')
+  }
   await page.getByRole('button', { name: 'Next', exact: true }).click()
   await expect(page.getByText('Save or discard changes before leaving.')).toBeVisible()
   await page.getByText('Save changes', { exact: true }).click()

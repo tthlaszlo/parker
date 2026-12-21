@@ -202,7 +202,7 @@ export async function mount(workspace: Context) {
   ) {
     const { run, send } = ctx
     const { count, number } = ctx.i18n
-    const size = limit(c.pageSize)
+    let size = limit(c.pageSize)
     const { query, all } = queries(send)
     const consoleEnabled = !flags?.readOnly && !flags?.schemaReadOnly && flags?.console !== false
     const loadColumns = (table: Table) =>
@@ -359,7 +359,7 @@ export async function mount(workspace: Context) {
         if (flags?.export !== false) top.append(download)
         if (editable && flags?.import !== false) top.append(upload)
         if (consoleEnabled) top.append(sql)
-        top.append(tool('refresh', l.refresh, ctx.refresh))
+        top.append(tool('refresh', l.refreshData, () => run(render)))
         if (top.parentElement !== main) main.prepend(top)
       }
       update(filters.length)
@@ -397,11 +397,35 @@ export async function mount(workspace: Context) {
       sql.onclick = () => ctx.console(statement)
       download.disabled = sql.disabled = false
       updateToolbar()
-      const range = el(
-        'span',
+      const range = button(
         data.length
           ? format(l.rowRange, { first: number(offset + 1), last: number(offset + data.length) })
           : l.noRows,
+        () => {
+          const form = el('form')
+          function field(name: string, value: number, min: number, max: number) {
+            const label = el('label', name)
+            const box = input(name, String(value))
+            Object.assign(box, { type: 'number', required: true, min, max, step: 1 })
+            label.append(box)
+            form.append(label)
+            return box
+          }
+          const take = field(l.limit, size, 1, 100000)
+          const skip = field(l.offset, offset, 0, Number.MAX_SAFE_INTEGER - 100000)
+          dialog(
+            ctx,
+            l.pageRange,
+            form,
+            () => {
+              size = take.valueAsNumber
+              offset = skip.valueAsNumber
+              return render()
+            },
+            l.apply,
+            range,
+          )
+        },
       )
       const prev = button(l.previous, () => {
           offset = Math.max(0, offset - size)
@@ -437,10 +461,11 @@ export async function mount(workspace: Context) {
         Object.fromEntries(keys.map((k) => [k, data[i][columns.indexOf(k)]]))
       const keyed = (i: number) =>
         keys.length > 0 && Object.values(identity(i)).every((value) => value != null)
-      const execute = async (queries: Statement[]) => {
+      const execute = async (queries: Statement[], deleting = false) => {
         if (queries.length === 1) await send({ type: 'query', ...queries[0] })
         else await send({ type: 'transaction', queries })
         ctx.config.onEvent?.('saved', { count: queries.length })
+        if (deleting && rows.length === queries.length) offset = Math.max(0, offset - size)
         await render()
       }
       function openRecord(index?: number, editing = false) {
@@ -510,7 +535,11 @@ export async function mount(workspace: Context) {
                 ctx,
                 l.deleteRecords,
                 el('p', count('confirmDelete', selected.size)),
-                () => execute([...selected].map((i) => db.write(t, 'DELETE', {}, identity(i)))),
+                () =>
+                  execute(
+                    [...selected].map((i) => db.write(t, 'DELETE', {}, identity(i))),
+                    true,
+                  ),
                 l.delete,
               ),
             ),

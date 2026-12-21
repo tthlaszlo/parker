@@ -228,7 +228,7 @@ for (const engine of Object.keys(images) as Engine[]) {
       const exported = JSON.parse(await readFile(await file.path(), 'utf8'))
       expect(exported.columns).toEqual(['group_id', 'item', 'note', 'amount'])
       expect(exported.rows.map((row: unknown[]) => row[2])).toEqual(['beta', 'alpha'])
-      await click('Refresh')
+      await click('Refresh schema')
       await expect(cells).toContainText(['alpha', 'beta'])
       const select = (i: number) => page.getByLabel('Select row ' + i).check()
       const remove = async () => {
@@ -240,7 +240,7 @@ for (const engine of Object.keys(images) as Engine[]) {
       await remove()
       await expect(page.getByRole('alert')).toContainText('Fixture rejected')
       expect(rolledBack).toBe(true)
-      await click('Refresh')
+      await click('Refresh schema')
       await expect(cells).toContainText(['alpha', 'beta'])
       await select(1)
       await click('Edit')
@@ -331,7 +331,7 @@ for (const engine of Object.keys(images) as Engine[]) {
         await query({
           sql: 'ALTER TABLE tasks ADD COLUMN doubled INT GENERATED ALWAYS AS (team_id * 2) STORED, ADD CONSTRAINT valid_team CHECK (team_id > 0), ADD UNIQUE KEY team_status (team_id,status)',
         })
-      await click('Reload database')
+      await click('Refresh schema')
       await page.locator('aside button').filter({ hasText: 'tasks' }).click()
       if (!pg) {
         await click('Structure')

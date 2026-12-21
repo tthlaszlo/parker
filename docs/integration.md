@@ -235,7 +235,7 @@ XLSX uses a separate download with text cells. Parker limits the uncompressed wo
 ## Controls and limits
 
 - Set `features.readOnly` to hide mutations and the console. `schemaReadOnly` retains row editing and hides schema operations and unrestricted console access. Enforce all permissions on the server.
-- `pageSize` defaults to 50. Metadata batches use `batchSizes.tables`, `columns`, `indexes` and `fks`. Views and primary keys are included in table and column discovery.
+- `pageSize` defaults to 50 and initializes each table's limit (1–100,000). Click the row range to set the limit and zero-based offset (0–9,007,199,254,640,991), both integers. Sorting and filtering reset the offset. **Refresh data** rereads the current page with its filters and sort. **Refresh schema** reloads the catalog and reopens the table with the host page size. Metadata batches use `batchSizes.tables`, `columns`, `indexes` and `fks`. Views and primary keys are included in table and column discovery.
 - Use `onEvent` for ready and saved events, and `onError` to handle failures. Keep `keepAlive` off unless your framework temporarily detaches the element.
 - Filters, history and snippets are held in memory by default. Disconnecting normally aborts requests. Call `reset()` to discard session data.
 - CSV import accepts up to 1,000 data rows and 5 MB with a matching header. Values are strings.

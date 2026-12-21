@@ -214,7 +214,7 @@ test('maps callback results and binds format values across queries and atomic ba
   await expect(page.getByRole('alert')).toContainText('Batch rolled back')
   await expect(studio).toHaveAttribute('data-error', 'Batch rolled back')
   expect(host.batches).toEqual([1])
-  await click('Refresh')
+  await click('Refresh data')
   await expect(cells).toHaveText(expected)
   await remove(3)
   await expect(cells).toHaveText(['2', 'reserved'])
