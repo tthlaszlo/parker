@@ -720,3 +720,77 @@ test('query feedback tracks the submitted draft and stops on connection change',
   await expect(output).toHaveCount(0)
   expect(await handle.evaluate((node) => node.parentElement === null)).toBe(true)
 })
+
+test('disk usage is opt-in and scoped to the connection', async ({ page }) => {
+  const studio = page.locator('parker-studio').first()
+  await studio.evaluate((node) => {
+    const host = node as import('../src').ParkerStudio
+    const config = host.config
+    const query = config?.queryFn
+    if (!config || !query) throw Error('Missing fixture')
+    host.config = {
+      ...config,
+      queryFn: async (sql, params, options) => {
+        if (sql.includes('AS disk_bytes')) {
+          host.dataset.sized = 'yes'
+          if (host.dataset.pending) {
+            host.dataset.pending = 'started'
+            await new Promise<void>((resolve) => {
+              options.signal.addEventListener(
+                'abort',
+                () => {
+                  host.dataset.pending = 'cancelled'
+                  resolve()
+                },
+                { once: true },
+              )
+            })
+          }
+          if (!host.dataset.allowed) throw Error('Restricted')
+          return [
+            { ns: 'public', entity: 'projects', kind: 'BASE TABLE', disk_bytes: null },
+            { ns: 'public', entity: 'teams', kind: 'BASE TABLE', disk_bytes: '0' },
+          ]
+        }
+        return query(sql, params, options)
+      },
+    }
+  })
+  const sizes = studio.locator('[data-table] small')
+  await expect(studio.locator('[data-table]')).toHaveCount(2)
+  await expect(studio).not.toHaveAttribute('data-sized', 'yes')
+  await studio.getByRole('button', { name: 'Settings', exact: true }).click()
+  await studio.getByLabel(/^Table disk/).check()
+  await studio.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(sizes).toHaveText(['—', '—'])
+  await expect(studio.getByRole('grid')).toBeVisible()
+  await studio.evaluate((node) => {
+    const host = node as import('../src').ParkerStudio
+    host.dataset.allowed = 'yes'
+    host.refresh()
+  })
+  await expect(sizes).toHaveText(['—', '0 B'])
+  await studio.evaluate((node) => {
+    const host = node as import('../src').ParkerStudio
+    const peer = document.createElement('parker-studio')
+    peer.id = 'peer'
+    peer.config = host.config
+    document.body.append(peer)
+  })
+  const peer = page.locator('#peer')
+  await expect(peer.locator('[data-table]')).toHaveCount(2)
+  await expect(peer.locator('[data-table] small')).toHaveCount(0)
+  await studio.evaluate((node) => {
+    const host = node as import('../src').ParkerStudio
+    host.dataset.pending = 'wait'
+    host.refresh()
+  })
+  await expect(studio).toHaveAttribute('data-pending', 'started')
+  await studio.evaluate((node) => {
+    const host = node as import('../src').ParkerStudio
+    if (host.config) host.config = { ...host.config, databaseId: 'other' }
+  })
+  await expect(studio.locator('[data-table]')).toHaveCount(2)
+  await expect(studio).toHaveAttribute('data-pending', 'cancelled')
+  await expect(sizes).toHaveCount(0)
+})

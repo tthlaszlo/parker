@@ -660,3 +660,8 @@ test('studio / selected tables review and reset', async ({ page }) => {
   await page.getByText('Clear selection', { exact: true }).click()
   await expect(page.locator('.list input:checked')).toHaveCount(0)
 })
+
+test('studio / disk usage', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--disk-usage&viewMode=story')
+  await expect(page.locator('[data-table] small')).toHaveText(['32 KiB', '0 B'])
+})

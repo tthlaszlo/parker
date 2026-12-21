@@ -1,6 +1,7 @@
 import { strFromU8, unzipSync } from 'fflate'
 import { describe, expect, it, vi } from 'vitest'
 import { prettyJson } from '../src/components/field-editor'
+import { diskProjection } from '../src/dialects/disk'
 import { arrayParameter, fieldFromColumn } from '../src/dialects/fields'
 import { mysqlDetails, mysqlQuery, showCreate } from '../src/dialects/mysql-structure'
 import { schemaDialect } from '../src/dialects/schema'
@@ -539,6 +540,16 @@ it('limits destructive SQL to one quoted base table', () => {
     expect(db.destructive('dropTable', t)).toBe('DROP TABLE ' + target)
     expect(db.destructive('truncateTable', t)).toBe(
       (pg ? 'TRUNCATE TABLE ONLY ' : 'TRUNCATE TABLE ') + target,
+    )
+  }
+})
+
+it('includes index storage only in requested catalog pages', () => {
+  for (const engine of ['mysql', 'mariadb', 'postgresql'] as const) {
+    const db = dialect({ dialect: engine })
+    expect(db.tables(0).sql).not.toContain('disk_bytes')
+    expect(db.tables(0, diskProjection(engine)).sql).toContain(
+      engine === 'postgresql' ? 'pg_total_relation_size' : 'data_length + index_length',
     )
   }
 })

@@ -1,3 +1,4 @@
+import { setDiskUsage } from './catalog'
 import { icon, tool } from './icons'
 import { bar, button, type Context, dialog, el, input } from './ui'
 
@@ -108,6 +109,7 @@ export function shell(ctx: Context, kv: boolean, consoleMode: boolean, reload: (
         ? []
         : [
             ['countRows', l.countRows],
+            ['diskUsage', l.diskUsage],
             ['compact', l.compact],
             ['flat', l.flat],
           ]
@@ -125,7 +127,10 @@ export function shell(ctx: Context, kv: boolean, consoleMode: boolean, reload: (
       l.settings,
       form,
       () => {
-        for (const { key, check } of options) state.set(key, String(check.checked))
+        for (const { key, check } of options) {
+          if (key === 'diskUsage') setDiskUsage(state, check.checked)
+          else state.set(key, String(check.checked))
+        }
         if (!consoleMode) ctx.refresh()
       },
       l.save,

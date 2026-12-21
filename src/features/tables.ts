@@ -1,6 +1,7 @@
 import { filterPanel } from '../components/filter-panel'
 import { grid, gridLoader } from '../components/grid'
 import { relatedRow } from '../components/related-row'
+import { relations } from '../core/catalog'
 import { decorate, tool } from '../core/icons'
 import { bar, button, type Context, dialog, el, input, loading, select, show } from '../core/ui'
 import { fieldFromColumn } from '../dialects/fields'
@@ -30,7 +31,7 @@ function queries(send: Context['send']) {
     for (;;) {
       const statement = make(rows.length)
       const names = statement.sql.includes('AS entity')
-        ? ['ns', 'entity', 'kind']
+        ? ['ns', 'entity', 'kind', 'disk_bytes']
         : [
             'field',
             'dtype',
@@ -79,22 +80,12 @@ export async function mount(workspace: Context) {
   const db = dialect(c),
     flags = c.features
   const { all, query } = queries(workspace.send)
-  async function catalog(): Promise<unknown[][]> {
-    const cached = state.get('catalog')
-    if (cached) {
-      const { time, rows } = JSON.parse(cached)
-      if (Date.now() - time < 30000) return rows
-    }
-    const rows = await all(db.tables, limit(c.batchSizes?.tables, 250))
-    if (rows.length <= 2000) state.set('catalog', JSON.stringify({ time: Date.now(), rows }))
-    return rows
-  }
-  const tables = (await catalog()).map(([schema, name, kind]) => ({
-    schema: String(schema),
-    name: String(name),
-    base: kind === 'BASE TABLE',
-    view: kind === 'VIEW',
-  }))
+  const tables = await relations(workspace, async () => {
+    const batch = limit(c.batchSizes?.tables, 250)
+    return state.get('diskUsage') === 'true'
+      ? await (await import('./disk')).sizedCatalog(workspace, db, all, batch)
+      : await all(db.tables, batch)
+  })
   if (!main.querySelector('.loading')) return
   const label = (t: Table) => (c.dialect === 'postgresql' ? db.table(t) : t.name)
   const initial = tables.find((x) => label(x) === state.get('table')) ?? tables[0]

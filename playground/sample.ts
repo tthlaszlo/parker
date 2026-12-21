@@ -218,7 +218,14 @@ export function sample(extended = false) {
         .map((row) => ({ ref_id: row.id, ref_label: row.name }))
     }
     if (sql.includes('information_schema.tables'))
-      return Object.keys(tables).map((entity) => ({ ns: 'public', entity, kind: 'BASE TABLE' }))
+      return Object.keys(tables).map((entity) => ({
+        ns: 'public',
+        entity,
+        kind: 'BASE TABLE',
+        ...(sql.includes('AS disk_bytes')
+          ? { disk_bytes: entity === 'projects' ? '32768' : 0 }
+          : {}),
+      }))
     if (sql.includes('information_schema.columns'))
       return schemas[String(args[1])].map((field) => ({
         field,
