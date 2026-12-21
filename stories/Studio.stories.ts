@@ -363,3 +363,21 @@ export const ViewDefinition: Story = {
     open.click()
   },
 }
+
+export const SchemaSql: Story = {
+  args: { extended: true },
+  async play({ canvasElement }) {
+    const root = canvasElement.querySelector('parker-studio')?.shadowRoot
+    for (const name of ['Tools', 'Database schema SQL']) {
+      const control = await waitFor(() => {
+        if (!root?.querySelector('.pagination')) throw Error('Waiting for data')
+        const button = Array.from(root.querySelectorAll('button')).find(
+          (b) => b.textContent === name,
+        )
+        if (!button) throw Error('Waiting for schema tools')
+        return button
+      })
+      control.click()
+    }
+  },
+}

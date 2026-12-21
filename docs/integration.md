@@ -257,6 +257,10 @@ XLSX uses a separate download with text cells. Parker limits the uncompressed wo
 
 Opening a PostgreSQL sidebar group loads its metadata from `pg_catalog` on demand. The groups cover enum labels, non-system role names and login flags, and policy names and commands. The host can restrict catalog queries. Opening the schema summary reads columns for the remaining tables and views sequentially. Copying that JSON requires clipboard access.
 
+**Tools → Database schema SQL** reads the current catalog's tables sequentially. PostgreSQL uses the Structure preview queries for columns, constraints and standalone indexes. MySQL and MariaDB use SHOW CREATE TABLE with inline indexes. Views and row data are excluded. Review dependencies and table order before use. This preview omits objects such as sequences, roles and policies. Missing table definitions stop the export. If clipboard access fails, select the preview text manually.
+
+Set `features.export` to false to hide the SQL tool. Opening a draft also requires snippets and console access, with neither read-only flag set. Parker creates a uniquely named Database schema snippet in memory, leaves existing drafts intact and executes no generated SQL. The normal snippet store can persist it on subsequent snippet actions.
+
 Row counts are off by default. When enabled, a page with more rows triggers a separate `COUNT(*)` using the same bound filters. This may scan a large table. The last page uses its offset and returned row count.
 
 Table history, sidebar layout, editor settings, snippets and draft parameters live in component memory. Switching workspace modes aborts pending requests. Use distinct database IDs across connections and call `reset()` to clear the session. Full screen requires the embedding page to allow the Fullscreen API.

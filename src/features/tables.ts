@@ -176,6 +176,7 @@ export async function mount(workspace: Context) {
         }),
     }
     workspace.schemaSummary = undefined
+    workspace.schemaSql = undefined
     if (create) create.disabled = true
     const pending =
       table && !workspace.root.querySelector('.startup') ? tableLoader(ctx, table.name) : undefined
@@ -233,6 +234,19 @@ export async function mount(workspace: Context) {
     ctx.signal.throwIfAborted()
     const fields = meta.map((r) => String(r[0])),
       keys = meta.filter((r) => Number(r[4]) === 1).map((r) => String(r[0]))
+    if (flags?.export !== false)
+      workspace.schemaSql = async (list) => {
+        const { schemaSql } = await import('./schema-sql')
+        if (!ctx.signal.aborted && list.isConnected)
+          await schemaSql(
+            ctx,
+            list,
+            tables,
+            query,
+            loadColumns,
+            consoleEnabled && flags?.snippets !== false,
+          )
+      }
     workspace.schemaSummary = async () => {
       const entries = []
       for (const table of tables) {

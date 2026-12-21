@@ -13,6 +13,7 @@ export type Context = {
   run: (action: Action) => void
   state: Map<string, string>
   console: (initial?: Statement) => void
+  schemaSql?: (list: HTMLElement) => Promise<void>
   schemaSummary?: () => Promise<string>
   progress: (step: number) => void
   refresh: () => void

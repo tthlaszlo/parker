@@ -626,3 +626,13 @@ test('studio / removing a view filter requires review', async ({ page }) => {
   await dialog.getByText('Cancel').click()
   await expect(dialog).toHaveCount(0)
 })
+
+test('studio / schema SQL', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--schema-sql&viewMode=story')
+  const sql = page.getByRole('dialog').locator('pre')
+  await expect(sql).toContainText('CREATE INDEX projects_name_idx')
+  await expect(sql).toContainText('CREATE TABLE "public"."teams"')
+  await expect(sql).not.toContainText('INSERT INTO')
+  await page.getByText('Open as new draft').click()
+  await expect(page.getByLabel('Editor', { exact: true }).first()).toHaveValue(/CREATE TABLE/)
+})

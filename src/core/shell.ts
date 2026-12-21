@@ -158,6 +158,8 @@ export function shell(ctx: Context, kv: boolean, consoleMode: boolean, reload: (
         }),
       )
       list.append(open)
+      const sql = ctx.schemaSql
+      if (sql) list.append(button(l.schemaSql, () => ctx.run(() => sql(list))))
     }
     list.append(
       button(l.reload, reload),
