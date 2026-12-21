@@ -11,6 +11,18 @@ export type Column = {
   primary: boolean
 }
 
+export const comparisons = ['=', '<>', '<', '<=', '>', '>=']
+type Constraint =
+  | { kind: 'PRIMARY KEY' | 'UNIQUE'; columns: string[] }
+  | {
+      kind: 'FOREIGN KEY'
+      columns: string[]
+      reference: Table
+      available: string[]
+      remote: string[]
+    }
+  | { kind: 'CHECK'; column: string; operator: string; value: string }
+
 export function schemaDialect(config: Config) {
   const { id, table } = dialect(config)
   const l = labels(config, schemaLabels)
@@ -115,8 +127,7 @@ export function schemaDialect(config: Config) {
       : `CREATE TABLE ${target(t)} (\n  ${body}\n)`
   }
 
-  function createIndex(t: Table, name: string, available: string[], selected: string[]) {
-    validate(name)
+  function columnList(available: string[], selected: string[]) {
     if (!selected.length) throw Error(l.missingColumn)
     const seen = new Set<string>()
     for (const column of selected) {
@@ -124,7 +135,32 @@ export function schemaDialect(config: Config) {
       if (seen.has(key(column))) throw Error(format(l.duplicateColumn, { name: column }))
       seen.add(key(column))
     }
-    return `CREATE INDEX ${id(name)} ON ${target(t)} (${selected.map(id).join(', ')})`
+    return selected.map(id).join(', ')
+  }
+
+  function constraint(t: Table, existing: { names: string[]; hasKey: boolean }, spec: Constraint) {
+    if (!pg && config.dialect !== 'mysql' && config.dialect !== 'mariadb')
+      throw Error(l.unsupportedConstraint)
+    const prefix = `ALTER TABLE ${target(t)} ADD`
+    if (spec.kind === 'CHECK') {
+      if (!comparisons.includes(spec.operator) || !/^-?\d{1,30}(?:\.\d{1,30})?$/.test(spec.value))
+        throw Error(l.invalidCheck)
+      const column = columnList(existing.names, [spec.column])
+      return `${prefix} CHECK (${column} ${spec.operator} ${spec.value})`
+    }
+    if (spec.kind === 'PRIMARY KEY' && existing.hasKey) throw Error(l.existingPrimary)
+    const local = columnList(existing.names, spec.columns)
+    if (spec.kind === 'FOREIGN KEY') {
+      if (spec.columns.length !== spec.remote.length) throw Error(l.keyMismatch)
+      return `${prefix} FOREIGN KEY (${local}) REFERENCES ${target(spec.reference)} (${columnList(spec.available, spec.remote)})`
+    }
+    if (spec.kind !== 'PRIMARY KEY' && spec.kind !== 'UNIQUE') throw Error(l.unsupportedConstraint)
+    return `${prefix} ${spec.kind} (${local})`
+  }
+
+  function createIndex(t: Table, name: string, available: string[], selected: string[]) {
+    validate(name)
+    return `CREATE INDEX ${id(name)} ON ${target(t)} (${columnList(available, selected)})`
   }
 
   function rename(t: Table, names: string[], from: string, to: string) {
@@ -140,5 +176,5 @@ export function schemaDialect(config: Config) {
     const verb = previous ? 'CREATE OR REPLACE' : 'CREATE'
     return `${verb} VIEW ${target(t)} AS\nSELECT ${names.map(id).join(', ')}\nFROM ${table(source)}`
   }
-  return { types, columns, createIndex, rename, view }
+  return { types, columns, constraint, createIndex, rename, view }
 }

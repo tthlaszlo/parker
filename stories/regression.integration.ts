@@ -504,3 +504,16 @@ test('studio / index editor', async ({ page }) => {
   await dialog.getByText('Cancel').click()
   await expect(dialog).toHaveCount(0)
 })
+
+test('studio / constraint editor', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--constraint-editor&viewMode=story')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Constraint type').selectOption('CHECK')
+  await dialog.getByLabel('Column name').selectOption('id')
+  await dialog.getByLabel('Comparison').selectOption('>')
+  await dialog.getByLabel('Numeric value').fill('0')
+  await dialog.getByText('Preview SQL').click()
+  await expect(dialog.locator('pre')).toContainText('ADD CHECK ("id" > 0)')
+  await dialog.getByText('Cancel').click()
+  await expect(dialog).toHaveCount(0)
+})
