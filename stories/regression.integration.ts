@@ -470,3 +470,18 @@ test('studio / keeps filter fields aligned as the panel resizes', async ({ page 
     await expect(panel.getByText('Apply filters')).toBeInViewport({ ratio: 1 })
   }
 })
+
+test('studio / index editor', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--index-editor&viewMode=story')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Index name').fill('projects_lookup')
+  await dialog.getByLabel('Available column').selectOption('id')
+  await dialog.getByRole('button', { name: 'Add column' }).click()
+  await dialog.getByText('Preview SQL').click()
+  await expect(dialog.locator('pre')).toContainText('CREATE INDEX "projects_lookup"')
+  await dialog.getByText('Back to form').click()
+  await dialog.getByText('Remove', { exact: true }).filter({ visible: true }).click()
+  await expect(dialog.getByLabel('Available column').locator('option[value="id"]')).toHaveCount(1)
+  await dialog.getByText('Cancel').click()
+  await expect(dialog).toHaveCount(0)
+})

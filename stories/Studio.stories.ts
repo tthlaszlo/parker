@@ -142,3 +142,25 @@ export const WrappedFilters: Story = {
     root.querySelector<HTMLButtonElement>('button[title="Add filter"]')?.click()
   },
 }
+
+export const IndexEditor: Story = {
+  args: { extended: true },
+  async play(context) {
+    await Structure.play?.(context)
+    const root = context.canvasElement.querySelector('parker-studio')?.shadowRoot
+    const open = await waitFor(() => {
+      const button = Array.from(root?.querySelectorAll('button') ?? []).find(
+        (b) => b.textContent === 'Alter table' && !b.disabled,
+      )
+      if (!button) throw Error('Waiting for structure')
+      return button
+    })
+    open.click()
+    await waitFor(() => {
+      const mode = root?.querySelector<HTMLSelectElement>('dialog select[aria-label="Change"]')
+      if (!mode) throw Error('Waiting for editor')
+      mode.value = 'Create index'
+      mode.dispatchEvent(new Event('change'))
+    })
+  },
+}

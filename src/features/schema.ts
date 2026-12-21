@@ -28,6 +28,52 @@ function check(title: string, checked: boolean) {
   return box
 }
 
+function orderedColumns(l: Messages, body: HTMLElement, names: string[]) {
+  const selected: string[] = []
+  const list = el('ol')
+  const choice = select([], l.availableColumn)
+  const add = button(l.addColumn, () => {
+    selected.push(choice.value)
+    render()
+  })
+  body.append(field(l.availableColumn, choice), add, list)
+  function render(focus?: number) {
+    const remaining = names.filter((name) => !selected.includes(name))
+    choice.replaceChildren(...remaining.map((name) => new Option(name, name)))
+    choice.disabled = add.disabled = !remaining.length
+    list.replaceChildren(
+      ...selected.map((name, i) => {
+        const row = el('li', '', 'definition')
+        row.tabIndex = -1
+        function move(to: number) {
+          selected.splice(i, 1)
+          selected.splice(to, 0, name)
+          render(to)
+        }
+        const up = button(l.moveUp, () => move(i - 1))
+        const down = button(l.moveDown, () => move(i + 1))
+        up.disabled = i === 0
+        down.disabled = i === selected.length - 1
+        row.append(
+          el('strong', name),
+          up,
+          down,
+          button(l.remove, () => {
+            selected.splice(i, 1)
+            render(Math.min(i, selected.length - 1))
+          }),
+        )
+        return row
+      }),
+    )
+    if (focus !== undefined) (list.querySelectorAll('li')[focus] ?? choice).focus()
+    else if (selected.length)
+      (choice.disabled ? (list.lastElementChild as HTMLElement) : choice).focus()
+  }
+  render()
+  return selected
+}
+
 function tableForm(
   l: Messages,
   body: HTMLElement,
@@ -79,28 +125,44 @@ function tableForm(
     button(l.addColumn, () => add().focus()),
     el('p', l.defaultsHelp, 'null'),
   )
-  const mode = select(['Add columns', 'Rename column'], l.change, [l.addColumns, l.renameColumn])
-  const from = select(existing?.names ?? [], l.currentName)
-  const to = input(l.newName)
-  if (existing) {
-    const rename = el('div')
-    rename.append(field(l.currentName, from), field(l.newName, to))
-    rename.hidden = true
-    mode.onchange = () => {
-      columns.hidden = mode.selectedIndex === 1
-      rename.hidden = !columns.hidden
-    }
-    body.append(field(l.change, mode), rename)
+  const definitions = (t: Table) =>
+    db.columns(
+      t,
+      Array.from(rows.values(), (read) => read()),
+      existing,
+    )
+  if (!existing) {
+    body.append(columns)
+    return definitions
   }
-  body.append(columns)
-  return (t: Table) =>
-    existing && mode.selectedIndex === 1
-      ? db.rename(t, existing.names, from.value, to.value)
-      : db.columns(
-          t,
-          Array.from(rows.values(), (read) => read()),
-          existing,
-        )
+  const mode = select(['Add columns', 'Rename column', 'Create index'], l.change, [
+    l.addColumns,
+    l.renameColumn,
+    l.createIndex,
+  ])
+  const from = select(existing.names, l.currentName)
+  const to = input(l.newName)
+  const rename = el('div')
+  rename.append(field(l.currentName, from), field(l.newName, to))
+  const index = el('div')
+  const indexName = input(l.indexName)
+  index.append(field(l.indexName, indexName))
+  const selected = orderedColumns(l, index, existing.names)
+  const panels = [columns, rename, index]
+  function syncMode() {
+    panels.forEach((panel, i) => {
+      panel.hidden = mode.selectedIndex !== i
+    })
+  }
+  mode.onchange = syncMode
+  syncMode()
+  body.append(field(l.change, mode), ...panels)
+  return (t: Table) => {
+    if (mode.selectedIndex === 2)
+      return db.createIndex(t, indexName.value, existing.names, selected)
+    if (mode.selectedIndex === 1) return db.rename(t, existing.names, from.value, to.value)
+    return definitions(t)
+  }
 }
 
 function viewForm(
