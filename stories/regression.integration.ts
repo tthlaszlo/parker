@@ -494,7 +494,13 @@ test('studio / multiple results', async ({ page }) => {
   await output.getByText('Query 3').click()
   await expect(output.getByText('Request SQL')).toBeVisible()
   await expect(output.getByRole('gridcell')).toHaveText('2')
-  await expect(output.getByText('Export')).toBeVisible()
+  await expect(output.getByLabel('Select row 1')).not.toBeChecked()
+  await output.getByText('Query 1').click()
+  await expect(output.getByLabel('Select row 1')).toBeChecked()
+  await output.getByText('Export').click()
+  await expect(page.getByLabel('Scope')).toHaveValue('Selected rows')
+  await expect(page.getByText('Copy CSV')).toBeEnabled()
+  await expect(page.getByText('Copy JSON')).toBeEnabled()
 })
 
 test('studio / index editor', async ({ page }) => {

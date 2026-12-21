@@ -203,6 +203,11 @@ export const MultipleResults: Story = {
       ],
     })
     await click('Run all')
+    await waitFor(() => {
+      const row = root.querySelector<HTMLInputElement>('[aria-label="Select row 1"]')
+      if (!row) throw Error('Waiting for result')
+      row.click()
+    })
   },
 }
 

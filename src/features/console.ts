@@ -147,23 +147,35 @@ export function openConsole(ctx: Context, initial?: Statement) {
   function renderResult(view: HTMLElement, data: QueryResult) {
     const json = () => el('pre', JSON.stringify(data, null, 2))
     const { columns, rows } = normalize(data)
+    const selected = new Set<number>()
+    const selection =
+      config.features?.export === false
+        ? {}
+        : {
+            selected,
+            select(i: number, on: boolean) {
+              if (on) selected.add(i)
+              else selected.delete(i)
+            },
+          }
     const panel = el('div', '', 'stack grow')
     const table = () => {
-      panel.replaceChildren(grid(ctx.i18n, columns, rows))
+      panel.replaceChildren(grid(ctx.i18n, columns, rows, selection))
       if (!rows.length) panel.append(el('p', l.noRows))
     }
     const controls = bar(
       button(l.table, table),
       button(l.json, () => panel.replaceChildren(json())),
     )
-    if (config.features?.export !== false)
-      controls.append(
-        button(l.export, () =>
-          run(async () => {
-            ;(await import('./files')).exportDialog(ctx, columns, rows)
-          }),
-        ),
+    if (config.features?.export !== false) {
+      const download = button(l.export, () =>
+        run(async () => {
+          ;(await import('./files')).exportDialog(ctx, columns, rows, selected)
+        }),
       )
+      download.disabled = !rows.length
+      controls.append(download)
+    }
     controls.append(el('span', format(l.resultRows, { count: ctx.i18n.number(rows.length) })))
     table()
     view.append(controls, panel)

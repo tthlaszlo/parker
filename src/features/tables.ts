@@ -670,19 +670,24 @@ export async function mount(workspace: Context) {
         run(async () => {
           const conditions = filters
           const ordering = order.map((item) => ({ ...item }))
-          const current = selected.size ? displayed.filter((_, i) => selected.has(i)) : displayed
-          ;(await import('./files')).exportDialog(ctx, visible, current, async function* (signal) {
-            const request = transport(c, signal)
-            for (let start = 0; ; start += 500) {
-              const statement = db.read(t, visible, conditions, ordering, start, 500)
-              const result = await request({ type: 'query', ...statement })
-              const batch = normalize(result, visible)
-              const positions = visible.map((name) => batch.columns.indexOf(name))
-              if (batch.rows.length && positions.includes(-1)) throw Error(l.noColumns)
-              if (batch.rows.length) yield batch.rows.map((row) => positions.map((i) => row[i]))
-              if (batch.rows.length < 500) return
-            }
-          })
+          ;(await import('./files')).exportDialog(
+            ctx,
+            visible,
+            displayed,
+            selected,
+            async function* (signal) {
+              const request = transport(c, signal)
+              for (let start = 0; ; start += 500) {
+                const statement = db.read(t, visible, conditions, ordering, start, 500)
+                const result = await request({ type: 'query', ...statement })
+                const batch = normalize(result, visible)
+                const positions = visible.map((name) => batch.columns.indexOf(name))
+                if (batch.rows.length && positions.includes(-1)) throw Error(l.noColumns)
+                if (batch.rows.length) yield batch.rows.map((row) => positions.map((i) => row[i]))
+                if (batch.rows.length < 500) return
+              }
+            },
+          )
         })
       upload.onclick = () =>
         run(async () => {

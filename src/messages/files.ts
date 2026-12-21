@@ -1,4 +1,7 @@
 export const fileLabels = {
+  selectedRowsScope: 'Selected rows',
+  copyJson: 'Copy JSON',
+  copyCsv: 'Copy CSV',
   fileFormat: 'Format',
   currentRows: 'Current rows',
   filteredRows: 'All filtered rows',

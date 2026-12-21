@@ -1,22 +1,73 @@
-import { bar, type Context, dialog, el, select } from '../core/ui'
+import { bar, button, type Context, dialog, el, select, show } from '../core/ui'
 import { labels } from '../messages'
 import { fileLabels } from '../messages/files'
+import { inlineLabels } from '../messages/inline'
 import { download, streamExport } from './stream'
 
 export function exportDialog(
   ctx: Context,
   columns: string[],
   rows: unknown[][],
+  selected: ReadonlySet<number>,
   all?: (signal: AbortSignal) => AsyncIterable<unknown[][]>,
 ) {
-  const l = labels(ctx.config, fileLabels)
+  const l = labels(ctx.config, { ...fileLabels, clipboardError: inlineLabels.clipboardError })
   const { count } = ctx.i18n
+  const subset = selected.size ? rows.filter((_, i) => selected.has(i)) : []
+  const scopes = [l.currentRows]
+  if (subset.length) scopes.unshift(l.selectedRowsScope)
+  if (all) scopes.push(l.filteredRows)
   const format = select(['CSV', 'JSON', 'XLSX'], l.fileFormat),
-    scope = select(all ? [l.currentRows, l.filteredRows] : [l.currentRows], l.scope)
+    scope = select(scopes, l.scope)
+  const filtered = () => !!all && scope.selectedIndex === scopes.length - 1
+  const currentRows = () => (subset.length && scope.selectedIndex === 0 ? subset : rows)
+  function copy(csv: boolean) {
+    const action = button(csv ? l.copyCsv : l.copyJson, () =>
+      ctx.run(async () => {
+        const records = currentRows()
+        const text = csv
+          ? (await import('papaparse')).default.unparse(
+              [
+                columns,
+                ...records.map((row) =>
+                  row.map((value) =>
+                    value == null || typeof value === 'number' || typeof value === 'boolean'
+                      ? value
+                      : show(value),
+                  ),
+                ),
+              ],
+              { quotes: (value) => typeof value === 'string', escapeFormulae: true },
+            )
+          : JSON.stringify(
+              records.map((row) => Object.fromEntries(columns.map((name, i) => [name, row[i]]))),
+            )
+        if (ctx.signal.aborted || !action.isConnected) return
+        try {
+          await navigator.clipboard.writeText(text)
+        } catch {
+          throw Error(l.clipboardError)
+        }
+        if (!ctx.signal.aborted) action.closest('dialog')?.close()
+      }),
+    )
+    return action
+  }
+  const copies = bar(copy(true), copy(false))
+  scope.onchange = () => {
+    const modal = scope.closest('dialog')
+    const title = filtered() ? l.export : count('exportRows', currentRows().length)
+    modal?.setAttribute('aria-label', title)
+    const heading = modal?.querySelector('h3')
+    if (heading) heading.textContent = title
+    for (const action of copies.querySelectorAll('button'))
+      action.disabled = filtered() || !rows.length
+  }
+  if (!rows.length) copies.replaceChildren()
   dialog(
     ctx,
-    count('exportRows', rows.length),
-    section(scope, format),
+    count('exportRows', subset.length || rows.length),
+    section(scope, copies, format),
     async () => {
       const cancel = new AbortController(),
         progress = el('progress'),
@@ -29,12 +80,13 @@ export function exportDialog(
       }
       ctx.root.append(panel)
       const signal = AbortSignal.any([ctx.signal, cancel.signal])
+      const records = currentRows()
       function* current() {
-        for (let i = 0; i < rows.length; i += 500) yield rows.slice(i, i + 500)
+        for (let i = 0; i < records.length; i += 500) yield records.slice(i, i + 500)
       }
       async function* batches() {
         let written = 0
-        const source = scope.selectedIndex && all ? all(signal) : current()
+        const source = filtered() && all ? all(signal) : current()
         for await (const batch of source) {
           signal.throwIfAborted()
           yield batch

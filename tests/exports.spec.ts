@@ -277,3 +277,74 @@ test('dismissing the native picker does not start a filtered query or report an 
   await expect(page.locator('body')).not.toHaveAttribute('data-read', 'started')
   await expect(page.getByRole('alert')).toBeEmpty()
 })
+
+test('console transfer follows display order, tab selection and reruns', async ({ page }) => {
+  const rows = [
+    ['a,"é"\nb', null],
+    ['skip', 1],
+    ['', '=sum(A1)'],
+  ]
+  const columns = ['name', 'note']
+  await page.getByText('SQL console', { exact: true }).click()
+  await page.locator('.cm-content').fill('SELECT 1; SELECT 2; SELECT 3')
+  await page.locator('parker-studio').evaluate(
+    (node, result) => {
+      Object.defineProperty(window, 'showSaveFilePicker', { value: undefined })
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: (text: string) => (document.title = text) },
+      })
+      ;(node as ParkerStudio).config!.queryFn = async () => ({
+        statementResults: [{ result }, { result: [{ other: 1 }] }, { result: [] }],
+      })
+    },
+    { columns, rows },
+  )
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await click('Run all')
+  const first = page.getByLabel('Select row 1', { exact: true })
+  await page.getByLabel('Select row 3').check()
+  await first.check()
+  await click('Query 2')
+  await expect(first).not.toBeChecked()
+  await click('Query 3')
+  await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeDisabled()
+  await click('Query 1')
+  await expect(first).toBeChecked()
+  await click('Export')
+  await click('Copy CSV')
+  await expect
+    .poll(() => page.evaluate(() => document.querySelector('title')?.textContent))
+    .toBe('"name","note"\r\n"a,""é""\nb",\r\n"","\'=sum(A1)"')
+  await click('Export')
+  await page.getByLabel('Scope').selectOption('Current rows')
+  await click('Copy JSON')
+  await expect(page).toHaveTitle(JSON.stringify(rows.map(([name, note]) => ({ name, note }))))
+  for (const format of ['JSON', 'CSV', 'XLSX']) {
+    const saved = page.waitForEvent('download')
+    await start(page, format, false)
+    const bytes = await readFile(await (await saved).path())
+    if (format === 'JSON')
+      expect(JSON.parse(bytes.toString())).toEqual({ columns, rows: [rows[0], rows[2]] })
+    else if (format === 'CSV')
+      expect(bytes.toString()).toBe('name,note\r\n"a,""é""\nb",\r\n,"\'=sum(A1)"')
+    else expect(bytes.subarray(0, 2).toString()).toBe('PK')
+  }
+  await click('Run all')
+  await expect(first).not.toBeChecked()
+})
+
+test('grid clipboard scopes exclude filtered streaming', async ({ page }) => {
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: (text: string) => (document.title = text) },
+    }),
+  )
+  await page.getByLabel('Select row 2', { exact: true }).check()
+  await page.getByRole('button', { name: 'Export', exact: true }).click()
+  const scope = page.getByLabel('Scope')
+  await scope.selectOption('All filtered rows')
+  await expect(page.getByText('Copy CSV')).toBeDisabled()
+  await scope.selectOption('Selected rows')
+  await page.getByText('Copy JSON').click()
+  await expect(page).toHaveTitle(/^\[\{"id":2,.*\}\]$/)
+})

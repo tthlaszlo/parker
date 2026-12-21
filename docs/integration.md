@@ -212,7 +212,11 @@ Use `{count}` in `tables`, `viewsCount`, `keys`, `activeFilters`, `hiddenColumns
 
 ## Streaming exports
 
-**Current rows** exports selected records in grid order, or the current page when nothing is selected. Console results use the rows already in memory. **All filtered rows** starts at offset zero and requests 500 rows at a time. Parker keeps the visible columns, filters and sort order from the start of the export, including primary keys as sort tie-breakers. Use a unique order and stable source data to avoid missing or repeated rows during offset pagination. These reads do not create a database snapshot.
+**Selected rows** is the default when rows are checked. **Current rows** always includes the entire grid page or console result in display order. Console selections belong to individual statement tabs and reset on rerun. Empty console results disable Export.
+
+In Export, **Copy JSON** writes a compact array of objects keyed by column name (last value wins for duplicate names). **Copy CSV** quotes headers and text, doubles embedded quotes, escapes formula prefixes and separates records with CRLF without a trailing newline. NULL is an unquoted blank and empty text is `""`. Both use browser clipboard permission and only support rows in memory.
+
+For downloads, **All filtered rows** starts at offset zero and requests 500 rows at a time. Parker keeps the visible columns, filters and sort order from the start of the export, including primary keys as sort tie-breakers. Use a unique order and stable source data to avoid missing or repeated rows during offset pagination. These reads do not create a database snapshot.
 
 CSV and JSON are written as UTF-8. CSV has one header, CRLF separators, empty fields for nulls and spreadsheet formula escaping. JSON keeps the `{ "columns": [...], "rows": [...] }` structure. Parker waits for each write before fetching more rows. Memory use depends on the size of one batch, including any large cells, and the destination's buffering. The cancel button shows the number of processed rows. Cancellation signals pending reads and aborts the stream. An error is reported through the usual alert and `onError`. Start another export to retry.
 
