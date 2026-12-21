@@ -1,5 +1,6 @@
 import type { consoleLabels } from './console.js'
 import type { fileLabels } from './files.js'
+import type { inlineLabels } from './inline.js'
 import type { keyLabels } from './keys.js'
 import type { schemaLabels } from './schema.js'
 import type { sqlLabels } from './sql.js'
@@ -80,6 +81,7 @@ const counts = {
 }
 
 type Text = typeof common &
+  typeof inlineLabels &
   typeof sqlLabels &
   typeof schemaLabels &
   typeof keyLabels &

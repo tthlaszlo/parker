@@ -446,3 +446,144 @@ test('keeps the filter panel and toolbar mounted during overlapping grid reads',
   expect(await field?.evaluate((node) => node.isConnected)).toBe(true)
   expect(await sort?.evaluate((node) => node.isConnected)).toBe(true)
 })
+
+test('inline stage, cancel, guard navigation and read back', async ({ page }) => {
+  const cell = page.getByText('Field Notes 1', { exact: true })
+  const editor = page.locator('dialog textarea')
+  await cell.dblclick()
+  await editor.fill('cancel')
+  await editor.press('Escape')
+  await cell.dblclick()
+  await editor.fill('First')
+  await editor.press('Shift+Enter')
+  await editor.pressSequentially('Second')
+  await editor.press('Enter')
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(page.getByText('Save or discard changes before leaving.')).toBeVisible()
+  await page.getByText('Save changes', { exact: true }).click()
+  await expect(page.getByText('Save changes', { exact: true })).toBeHidden()
+  await expect(page.getByText('First Second')).toHaveText('First\nSecond')
+})
+
+test('inline saves only changed fields and retains rejected rows', async ({ page }) => {
+  const writes: unknown[] = []
+  await page.route('**/drafts', async (route) => {
+    const { sql, params } = route.request().postDataJSON()
+    if (sql.startsWith('UPDATE')) {
+      writes.push(params)
+      await route.fulfill({
+        json:
+          writes.length === 1
+            ? { ok: true, result: [] }
+            : { ok: false, error: { message: 'Denied' } },
+      })
+      return
+    }
+    const result = sql.includes('information_schema.tables')
+      ? [['public', 'items', 'BASE TABLE']]
+      : sql.includes('information_schema.columns')
+        ? [
+            ['id', 'int', 'NO', null, 1],
+            ['label', 'text', 'YES', null, 0],
+            ['quantity', 'int', 'NO', 3, 0],
+          ]
+        : [
+            [1, 'Alpha', 3],
+            [2, 'Beta', 3],
+            [null, 'Incomplete', 3],
+          ]
+    await route.fulfill({ json: { ok: true, result } })
+  })
+  await page
+    .locator('parker-studio')
+    .evaluate((node) => Object.assign(node, { config: { dialect: 'mysql', endpoint: '/drafts' } }))
+  await page.getByText('Incomplete', { exact: true }).dblclick()
+  await expect(page.locator('dialog input').first()).toHaveJSProperty('readOnly', true)
+  await page.keyboard.press('Escape')
+  await page.getByText('Alpha', { exact: true }).dblclick()
+  await page.locator('dialog textarea').fill('')
+  await page.keyboard.press('Enter')
+  await page.getByText('Beta', { exact: true }).dblclick()
+  await page.locator('dialog input[type=checkbox]').check()
+  await page.getByText('Stage change').click()
+  expect(writes).toEqual([])
+  await page.getByText('Save changes').click()
+  await expect(page.getByText('Save failed for rows: 2')).toBeVisible()
+  expect(writes).toEqual([
+    ['', 1],
+    [null, 2],
+  ])
+  await page.getByText('Save changes').click()
+  await expect.poll(() => writes.length).toBe(3)
+  await page.getByText('Discard changes').click()
+  expect(writes[2]).toEqual([null, 2])
+  await expect(page.getByText('Beta', { exact: true })).toBeVisible()
+  await expect(page.getByText('Alpha', { exact: true })).toHaveCount(0)
+})
+
+test('inline drafts are isolated across connections', async ({ page }) => {
+  await page.getByText('Field Notes 1', { exact: true }).dblclick()
+  await page.locator('dialog textarea').fill('Pending')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Pending', { exact: true })).toBeVisible()
+  await page.getByLabel('Database', { exact: true }).selectOption('mysql')
+  await expect(page.getByText('Field Notes 1', { exact: true })).toBeVisible()
+  await expect(page.getByText('Save changes')).toHaveCount(0)
+})
+
+test('Run all keeps ordered results local to one request and clears them on batch failure', async ({
+  page,
+}) => {
+  await page.getByText('SQL console', { exact: true }).click()
+  await expect(page.locator('.cm-content')).toBeVisible()
+  const sql = 'SELECT 1; SELECT 2'
+  await page.locator('.cm-content').fill(sql)
+  await page.locator('parker-studio').evaluate((studio) => {
+    const config = (studio as import('../src').ParkerStudio).config!
+    delete config.queryFn
+    config.endpoint = '/batch'
+  })
+  const requests: string[] = []
+  const first = { result: [{ name: 'Atlas' }], durationMs: 0 }
+  await page.route('**/batch', (route) => {
+    requests.push(route.request().postDataJSON().sql)
+    return route.fulfill({
+      json:
+        requests.length === 2
+          ? { ok: false, error: { message: 'Batch rejected' } }
+          : {
+              ok: true,
+              result: {
+                statementResults: [
+                  first,
+                  requests.length === 1
+                    ? { result: { columns: ['city'], rows: [['Oslo']] }, durationMs: 12.5 }
+                    : { error: { message: '<b>Invalid column</b>' }, durationMs: 3 },
+                ],
+              },
+            },
+    })
+  })
+  const output = page.locator('.output')
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await click('Run all')
+  await expect(output).toContainText('0 ms')
+  await click('JSON')
+  await click('Query 2')
+  await expect(output.getByRole('gridcell')).toHaveText('Oslo')
+  await expect(output).toContainText('12.5 ms')
+  await click('JSON')
+  await expect(output.locator('pre')).toContainText('Oslo')
+  await click('Query 1')
+  await expect(output.locator('pre')).toContainText('Atlas')
+  await click('Run all')
+  await expect(page.getByText('Batch rejected')).toBeVisible()
+  await expect(output).toBeEmpty()
+  await click('Run all')
+  await expect(output).toContainText('Atlas')
+  await click('Query 2 · Error')
+  await expect(output).toContainText('<b>Invalid column</b>')
+  await expect(output).toContainText('3 ms')
+  await expect(output.getByText('Export')).toHaveCount(0)
+  expect(requests).toEqual([sql, sql, sql])
+})

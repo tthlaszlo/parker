@@ -15,7 +15,8 @@ export function grid(
     sortOrder?: { column: string; desc: boolean }[]
     types?: string[]
     sort?: (i: number) => void
-    edit?: (i: number) => void
+    edit?: (i: number, j: number, anchor: HTMLElement) => void
+    draft?: (i: number, j: number) => string | null | undefined
     select?: (i: number, on: boolean) => void
     selected?: Set<number>
   } = {},
@@ -127,7 +128,8 @@ export function grid(
         x += width
         if (x < view.scrollLeft) continue
         if (x - width > view.scrollLeft + view.clientWidth + 180) break
-        const value = header ? columns[j] : rows[i][j]
+        const draft = header ? undefined : options.draft?.(i, j)
+        const value = header ? columns[j] : draft === undefined ? rows[i][j] : draft
         const cell = el('div', '', 'cell' + (value === null ? ' null' : ''))
         cell.style.left = x - width + 'px'
         cell.style.width = width + 'px'
@@ -183,7 +185,8 @@ export function grid(
             if (restore?.row === i && restore.column === j) focus = trigger
             cell.prepend(trigger)
           }
-          cell.ondblclick = () => options.edit?.(i)
+          if (draft !== undefined) cell.style.boxShadow = 'inset 0 -3px var(--accent)'
+          cell.ondblclick = () => options.edit?.(i, j, cell)
         }
         r.append(cell)
       }

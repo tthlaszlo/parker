@@ -137,3 +137,57 @@ test('supports keyboard review and dismissal in a narrow dark workspace', async 
   await expect(dialog).toHaveCount(0)
   await expect(launch).toBeFocused()
 })
+
+test('reviews ordered index columns and reloads metadata after confirmation', async ({ page }) => {
+  const studio = page.locator('parker-studio')
+  await studio.evaluate((node) => {
+    const host = node as import('../src').ParkerStudio
+    const config = host.config
+    const query = config?.queryFn
+    if (!config || !query) throw Error('Missing fixture')
+    let writes = 0
+    host.dataset.writes = '0'
+    host.config = {
+      ...config,
+      dialect: 'postgresql',
+      queryFn: async (sql, params, options) => {
+        if (sql.startsWith('CREATE INDEX')) {
+          host.dataset.writes = String(++writes)
+          if (sql !== 'CREATE INDEX "by_name" ON "public"."projects" ("name", "id")')
+            throw Error('Unexpected index')
+          return []
+        }
+        if (writes && sql.includes('information_schema.tables')) host.dataset.reloaded = 'yes'
+        if (writes && sql.includes('pg_catalog.pg_index'))
+          return [{ iname: 'by_name', definition: 'Fixture index', kind: 'INDEX', owned: 0 }]
+        return query(sql, params, options)
+      },
+    }
+  })
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await click('Structure')
+  for (const action of ['Cancel', 'Confirm change']) {
+    await click('Alter table')
+    await dialog.getByLabel('Change').selectOption('Create index')
+    await dialog.getByLabel('Index name').fill('by_name')
+    await click('Preview SQL')
+    await expect(dialog.getByRole('alert')).toContainText('Add at least one column')
+    for (const name of ['id', 'name']) {
+      await dialog.getByLabel('Available column').selectOption(name)
+      await click('Add column')
+    }
+    await dialog.getByText('Move up').last().click()
+    await click('Preview SQL')
+    await expect(dialog.locator('pre')).toHaveText(
+      'CREATE INDEX "by_name" ON "public"."projects" ("name", "id")',
+    )
+    await expect(studio).toHaveAttribute('data-writes', '0')
+    await click(action)
+    await expect(dialog).toHaveCount(0)
+  }
+  await expect(studio).toHaveAttribute('data-reloaded', 'yes')
+  await click('Structure')
+  await expect(page.getByRole('region', { name: 'Indexes' })).toContainText('by_name')
+  await expect(studio).toHaveAttribute('data-writes', '1')
+})

@@ -165,6 +165,8 @@ Parker never executes the displayed DDL. Views retain on-demand index and foreig
 
 Select **Create table** in the sidebar. Parker uses the selected object's schema or the connection default in an empty catalog. In **Structure**, choose **Alter table** to add columns or rename one existing column. Mark multiple columns as primary to define a composite key. Key columns cannot be nullable. Adding a key is available only on a table without one.
 
+For a regular index, choose **Alter table → Change → Create index**. Enter the index name and add existing columns one at a time. Use **Move up**, **Move down** or **Remove** to adjust the indexed columns. **Preview SQL** shows the exact order. Cancel discards the draft. Confirming sends one CREATE INDEX statement and refreshes the catalog. Reopen **Structure → Indexes** to inspect the result.
+
 Choose a type from the dialect's list. Leave a default empty to omit it. Use signed integers, decimals with up to ten whole digits and two fractional digits, true or false, ISO dates, UUIDs or unquoted text as appropriate. Timestamp and datetime defaults accept CURRENT_TIMESTAMP. For MySQL and MariaDB, use VARCHAR for text keys and text defaults. Parker validates defaults and quotes text directly in the definition because these statements cannot bind stored defaults. Backslashes and control characters are unsupported in text defaults. Arbitrary expressions are unavailable.
 
 **Create view** and **Alter view** build a projection of selected columns from one table or view. Changing sources reads column metadata. Replacing a view discards its previous query, including any joins and filters. Check access to the resulting rows before confirming. For PostgreSQL, keep existing column names, order and types. Only append new columns. The server checks type compatibility, permissions and constraints on existing data.
@@ -240,3 +242,20 @@ Row counts are off by default. When enabled, a page with more rows triggers a se
 Table history, sidebar layout, editor settings, snippets and draft parameters live in component memory. Switching workspace modes aborts pending requests. Use distinct database IDs across connections and call `reset()` to clear the session. Full screen requires the embedding page to allow the Fullscreen API.
 
 Run all sends one request with the entire SQL buffer. Multi-statement support depends on the host. Explain sends the SQL with an `EXPLAIN` prefix. Treat both operations as unrestricted console requests when enforcing server permissions.
+
+### Multiple console results
+
+Existing single results need no changes. For SQL console requests, `queryFn` may return a `BatchResult`. HTTP hosts put the same object in the successful response’s `result` field.
+
+```json
+{
+  "statementResults": [
+    { "sql": "SELECT 1", "result": { "columns": ["value"], "rows": [[1]] }, "durationMs": 2 },
+    { "error": { "message": "Unknown column" }, "durationMs": 0 }
+  ]
+}
+```
+
+Supply a nonempty array in statement order. Each `StatementResult` contains either a standard `QueryResult` in `result` or a display-safe `error.message`. Optional `durationMs` is elapsed time in milliseconds. Optional `sql` identifies the executed statement independently of later editor changes and is currently reserved for query feedback.
+
+Each successful tab has its own Table and JSON views and exports only its own rows when export is enabled. Failed tabs show the host message as text. Rerunning clears all tabs. For a single batch failure, reject the callback or return the usual HTTP error envelope. Parker shows one error without inferring which statements ran or rolled back. It never splits or retries the batch.

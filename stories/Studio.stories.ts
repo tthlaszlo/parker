@@ -142,3 +142,77 @@ export const WrappedFilters: Story = {
     root.querySelector<HTMLButtonElement>('button[title="Add filter"]')?.click()
   },
 }
+
+export const InlineDraft: Story = {
+  async play({ canvasElement }) {
+    const root = canvasElement.querySelector('parker-studio')?.shadowRoot
+    const cell = await waitFor(() => {
+      const target = root?.querySelectorAll('[role=gridcell]')[1]
+      if (!target) throw Error('Waiting for cell')
+      return target
+    })
+    cell.dispatchEvent(new MouseEvent('dblclick'))
+    const editor = await waitFor(() => {
+      const area = root?.querySelector('dialog textarea')
+      if (!(area instanceof HTMLTextAreaElement)) throw Error('Waiting for inline editor')
+      return area
+    })
+    editor.value = 'Pending title'
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+  },
+}
+
+export const MultipleResults: Story = {
+  async play({ canvasElement }) {
+    const studio = canvasElement.querySelector('parker-studio')!
+    const root = studio.shadowRoot!
+    const click = async (label: string) =>
+      (
+        await waitFor(() => {
+          const button = [...root.querySelectorAll('button')].find(
+            (item) => item.textContent === label,
+          )
+          if (!button) throw Error('Waiting for ' + label)
+          return button
+        })
+      ).click()
+    await click('SQL console')
+    const editor = await waitFor(() => {
+      const field = root.querySelector('textarea')
+      if (!field) throw Error('Waiting for editor')
+      return field
+    })
+    editor.value = 'SELECT 1; SELECT missing; SELECT 2'
+    editor.dispatchEvent(new Event('change'))
+    studio.config!.queryFn = async () => ({
+      statementResults: [
+        { result: [{ value: 1 }], durationMs: 2 },
+        { error: { message: 'Unknown column: missing' }, durationMs: 1 },
+        { result: [{ value: 2 }], durationMs: 4 },
+      ],
+    })
+    await click('Run all')
+  },
+}
+
+export const IndexEditor: Story = {
+  args: { extended: true },
+  async play(context) {
+    await Structure.play?.(context)
+    const root = context.canvasElement.querySelector('parker-studio')?.shadowRoot
+    const open = await waitFor(() => {
+      const button = Array.from(root?.querySelectorAll('button') ?? []).find(
+        (b) => b.textContent === 'Alter table' && !b.disabled,
+      )
+      if (!button) throw Error('Waiting for structure')
+      return button
+    })
+    open.click()
+    await waitFor(() => {
+      const mode = root?.querySelector<HTMLSelectElement>('dialog select[aria-label="Change"]')
+      if (!mode) throw Error('Waiting for editor')
+      mode.value = 'Create index'
+      mode.dispatchEvent(new Event('change'))
+    })
+  },
+}

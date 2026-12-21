@@ -470,3 +470,37 @@ test('studio / keeps filter fields aligned as the panel resizes', async ({ page 
     await expect(panel.getByText('Apply filters')).toBeInViewport({ ratio: 1 })
   }
 })
+
+test('studio / inline draft and discard', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--inline-draft&viewMode=story')
+  await expect(page.getByText('Pending title')).toBeVisible()
+  await page.getByText('Discard changes').click()
+  await expect(page.getByText('Field Notes 1', { exact: true })).toBeVisible()
+  await expect(page.getByText('Save changes')).toBeHidden()
+})
+
+test('studio / multiple results', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--multiple-results&viewMode=story')
+  const output = page.locator('.output')
+  await expect(output.getByRole('gridcell')).toHaveText('1')
+  await output.getByText('Query 2 · Error').click()
+  await expect(output).toContainText('Unknown column: missing')
+  await output.getByText('Query 3').click()
+  await expect(output.getByRole('gridcell')).toHaveText('2')
+  await expect(output.getByText('Export')).toBeVisible()
+})
+
+test('studio / index editor', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--index-editor&viewMode=story')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Index name').fill('projects_lookup')
+  await dialog.getByLabel('Available column').selectOption('id')
+  await dialog.getByRole('button', { name: 'Add column' }).click()
+  await dialog.getByText('Preview SQL').click()
+  await expect(dialog.locator('pre')).toContainText('CREATE INDEX "projects_lookup"')
+  await dialog.getByText('Back to form').click()
+  await dialog.getByText('Remove', { exact: true }).filter({ visible: true }).click()
+  await expect(dialog.getByLabel('Available column').locator('option[value="id"]')).toHaveCount(1)
+  await dialog.getByText('Cancel').click()
+  await expect(dialog).toHaveCount(0)
+})
