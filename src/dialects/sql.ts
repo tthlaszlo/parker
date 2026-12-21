@@ -1,6 +1,7 @@
 import { labels } from '../messages'
 import { sqlLabels } from '../messages/sql'
 import type { Config, Params, Statement } from '../types'
+import type { diskProjection } from './disk'
 import { editorColumns, type Reference } from './fields'
 export type Table = { schema: string; name: string }
 export type Filter = { column: string; op: string; value: string | string[]; join?: 'AND' | 'OR' }
@@ -59,9 +60,11 @@ export function dialect(c: Config) {
       p.style === 'named' ? Object.fromEntries(values.map((v, i) => ['p' + (i + 1), v])) : values
     return { sql, params }
   }
-  const tables = (offset: number) => ({
+  const tables = (offset: number, projection: ReturnType<typeof diskProjection> | '' = '') => ({
     sql:
-      'SELECT table_schema AS ns, table_name AS entity, table_type AS kind FROM information_schema.tables WHERE ' +
+      'SELECT table_schema AS ns, table_name AS entity, table_type AS kind' +
+      projection +
+      ' FROM information_schema.tables WHERE ' +
       (pg
         ? "table_schema NOT IN ('pg_catalog','information_schema') AND table_schema NOT LIKE 'pg_toast%'"
         : 'table_schema = DATABASE()') +

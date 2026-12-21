@@ -32,6 +32,7 @@ const common = {
   reset: 'Reset studio state',
   confirmReset: 'Clear drafts, saved snippets, preferences and navigation for this studio?',
   fullscreen: 'Toggle full screen',
+  diskUsage: 'Table disk usage including indexes (can be slow)',
   countRows: 'Count filtered rows (can be slow)',
   compact: 'Compact rows',
   flat: 'Flat schemas',

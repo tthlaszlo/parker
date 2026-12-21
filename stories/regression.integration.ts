@@ -674,3 +674,8 @@ test('studio / uneven CSV preview and review', async ({ page }) => {
   await dialog.getByText('Cancel').click()
   await expect(dialog).toHaveCount(0)
 })
+
+test('studio / disk usage', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--disk-usage&viewMode=story')
+  await expect(page.locator('[data-table] small')).toHaveText(['32 KiB', '0 B'])
+})

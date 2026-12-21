@@ -6,7 +6,7 @@ import { sqlLabels } from '../messages/sql'
 
 export function navigation(
   ctx: Context,
-  tables: (Table & { view: boolean; base?: boolean })[],
+  tables: (Table & { view: boolean; base?: boolean; size?: string })[],
   current: Table | undefined,
   label: (t: Table) => string,
   extras: HTMLElement[],
@@ -120,6 +120,10 @@ export function navigation(
             true,
           )
           b.title = name
+          if (t.size) {
+            b.append(el('small', ' ' + t.size))
+            b.title += ' · ' + t.size
+          }
           b.dataset.table = name
           b.classList.toggle('active', name === active)
           if (create && t.base) {

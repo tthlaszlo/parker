@@ -452,3 +452,18 @@ export const CreateFromCsv: Story = {
     file.dispatchEvent(new Event('change'))
   },
 }
+
+export const DiskUsage: Story = {
+  async play({ canvasElement }) {
+    const root = canvasElement.querySelector('parker-studio')?.shadowRoot
+    if (!root) throw Error('Missing studio')
+    await waitFor(() => {
+      if (!root.querySelector('[data-table]')) throw Error('Loading')
+    })
+    root.querySelector<HTMLButtonElement>('[title="Settings"]')?.click()
+    root.querySelector<HTMLInputElement>('[aria-label^="Table disk"]')?.click()
+    Array.from(root.querySelectorAll<HTMLButtonElement>('dialog button'))
+      .find((b) => b.textContent === 'Save')
+      ?.click()
+  },
+}
