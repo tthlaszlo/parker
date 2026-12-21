@@ -587,3 +587,66 @@ test('Run all keeps ordered results local to one request and clears them on batc
   await expect(output.getByText('Export')).toHaveCount(0)
   expect(requests).toEqual([sql, sql, sql])
 })
+
+test('cell clipboard stages TSV, copies drafts, rejects overflow and saves explicitly', async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    let text = 'Delta\t7\r\nEcho\t8\r\n'
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        async readText() {
+          return text
+        },
+        async writeText(value: string) {
+          text = value
+        },
+      },
+    })
+  })
+  const cell = page.getByText('Field Notes 1', { exact: true })
+  const delta = page.getByText('Delta', { exact: true })
+  await cell.press('Control+v')
+  await expect(delta).toBeVisible()
+  await expect(page.getByText('Changed rows: 2')).toBeVisible()
+  await delta.click({ button: 'right' })
+  await page.getByRole('button', { name: 'Copy', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Delta')
+  await page.evaluate(() => navigator.clipboard.writeText('bad\t2\t3\t4\t5\t6'))
+  await delta.press('Meta+v')
+  await expect(page.getByText(/Paste requires/)).toBeVisible()
+  await expect(delta).toBeVisible()
+  await page.getByText('Discard changes').click()
+  await expect(cell).toBeVisible()
+  await cell.press('Meta+c')
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Field Notes 1')
+  await page.evaluate(() => navigator.clipboard.writeText('Delta\t7\nEcho\t8'))
+  await cell.click({ button: 'right' })
+  await page.getByRole('button', { name: 'Paste', exact: true }).click()
+  await page.getByText('Save changes', { exact: true }).click()
+  await expect(page.getByText('Save changes', { exact: true })).toBeHidden()
+  for (const [i, name, value] of [
+    [0, 'Delta', '7'],
+    [1, 'Echo', '8'],
+  ] as const) {
+    const cells = page.getByRole('gridcell')
+    await expect(cells.nth(i * 6 + 1)).toHaveText(name)
+    await expect(cells.nth(i * 6 + 2)).toHaveText(value)
+  }
+})
+
+test('cell clipboard handles denied access', async ({ page }) => {
+  await page.evaluate(() => {
+    async function deny() {
+      throw new DOMException('Denied', 'NotAllowedError')
+    }
+    Object.defineProperty(navigator, 'clipboard', { value: { readText: deny, writeText: deny } })
+  })
+  const cell = page.getByText('Field Notes 1', { exact: true })
+  for (const key of ['Control+c', 'Control+v']) {
+    await cell.press(key)
+    await expect(page.getByText('Clipboard access failed.')).toBeVisible()
+    await page.getByRole('button', { name: 'Dismiss' }).click()
+    await expect(page.getByText('Save changes', { exact: true })).toBeHidden()
+  }
+})

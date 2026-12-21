@@ -964,6 +964,7 @@ main > p,
 .filter-column::after {
   transform: translateY(0) rotate(45deg);
 }
+.cell-menu,
 .column-picker {
   position: fixed;
   inset: auto;
@@ -976,6 +977,7 @@ main > p,
   border-radius: 10px;
   box-shadow: 0 4px 16px #0002;
 }
+.cell-menu:popover-open,
 .column-picker:popover-open {
   display: flex;
   flex-direction: column;

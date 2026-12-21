@@ -12,12 +12,17 @@ export function inline(
   source: { columns: string[]; data: unknown[][] },
   write: (row: number, values: Record<string, unknown>) => Promise<unknown>,
   refresh: () => Promise<void>,
+  writable: (row: number, column: number) => boolean,
 ) {
   const { root, signal } = ctx
   const l = labels(ctx.config, inlineLabels)
   const drafts = new Drafts()
   const failed = new Set<number>()
   let saving = false
+  let revision = 0
+  const menu = el('div', '', 'cell-menu')
+  menu.popover = 'auto'
+  view.append(menu)
   const status = el('span', '', 'grow')
   status.setAttribute('role', 'status')
   const save = button(
@@ -79,7 +84,12 @@ export function inline(
   let guard: AbortController | undefined
   function guardNavigation(event: Event) {
     const target = event.target
-    if (!(target instanceof Element) || controls.contains(target) || target.closest('dialog'))
+    if (
+      !(target instanceof Element) ||
+      controls.contains(target) ||
+      menu.contains(target) ||
+      target.closest('dialog')
+    )
       return
     if (
       !saving &&
@@ -91,6 +101,7 @@ export function inline(
     if (!saving) status.textContent = l.unsaved
   }
   function paint() {
+    revision++
     controls.hidden = !drafts.rows.size
     controls.inert = saving
     status.textContent = failed.size
@@ -162,5 +173,75 @@ export function inline(
     text.focus()
     text.select()
   }
-  return { edit, drafts }
+  function clipboard(
+    row: number,
+    column: number,
+    anchor: HTMLElement,
+    action: 'copy' | 'paste' | 'menu',
+  ) {
+    if (saving) return
+    const name = fields[column].name
+    const changes = drafts.rows.get(row)
+    const value = changes?.has(name) ? changes.get(name) : displayed[row][column]
+    function transfer(kind: 'copy' | 'paste') {
+      menu.hidePopover()
+      const current = ++revision
+      ctx.run(async () => {
+        if (saving || !view.isConnected || current !== revision) return
+        let text: string
+        try {
+          if (kind === 'copy') {
+            await navigator.clipboard.writeText(show(value))
+            return
+          }
+          text = await navigator.clipboard.readText()
+        } catch {
+          if (view.isConnected && current === revision) throw Error(l.clipboardError)
+          return
+        }
+        if (
+          signal.aborted ||
+          !view.isConnected ||
+          current !== revision ||
+          root.querySelector('dialog[open]')
+        )
+          return
+        const rows = text
+          .replace(/\r\n?/g, '\n')
+          .replace(/\n$/, '')
+          .split('\n')
+          .map((line) => line.split('\t'))
+        if (
+          rows.some(
+            (cells, i) =>
+              cells.length !== rows[0].length ||
+              cells.some((_, j) => !writable(row + i, column + j)),
+          )
+        )
+          throw Error(l.invalidRange)
+        rows.forEach((cells, i) => {
+          const index = row + i
+          cells.forEach((cell, j) => {
+            drafts.stage(index, fields[column + j].name, displayed[index][column + j], cell)
+          })
+          if (!drafts.rows.has(index)) failed.delete(index)
+        })
+        paint()
+      })
+    }
+    if (action !== 'menu') {
+      transfer(action)
+      return
+    }
+    const copy = button(l.copyCell, () => transfer('copy'))
+    const paste = button(l.pasteCell, () => transfer('paste'))
+    paste.disabled = !writable(row, column)
+    menu.replaceChildren(copy, paste)
+    menu.showPopover()
+    const rect = anchor.getBoundingClientRect()
+    menu.style.left = Math.max(0, Math.min(rect.left, innerWidth - menu.offsetWidth)) + 'px'
+    menu.style.top = Math.max(0, Math.min(rect.bottom, innerHeight - menu.offsetHeight)) + 'px'
+    copy.focus()
+  }
+  return { edit, drafts, clipboard }
 }

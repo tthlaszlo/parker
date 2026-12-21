@@ -1,4 +1,8 @@
 export const inlineLabels = {
+  copyCell: 'Copy',
+  pasteCell: 'Paste',
+  clipboardError: 'Clipboard access failed.',
+  invalidRange: 'Paste requires a rectangle of editable cells on this page.',
   stage: 'Stage change',
   saveChanges: 'Save changes',
   discard: 'Discard changes',

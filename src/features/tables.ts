@@ -687,6 +687,36 @@ export async function mount(workspace: Context) {
       }
       let editor: ReturnType<typeof import('./inline').inline> | undefined
       const definitions = visible.map((name) => fieldFromColumn(meta[fields.indexOf(name)]))
+      const writable = (i: number, j: number) =>
+        displayed[i]?.[j] !== undefined &&
+        editable &&
+        keyed(i) &&
+        !definitions[j].automatic &&
+        !definitions[j].primary
+      function activate(
+        i: number,
+        j: number,
+        anchor: HTMLElement,
+        action: 'edit' | 'menu' | 'copy' | 'paste',
+      ) {
+        run(async () => {
+          const { inline } = await import('./inline')
+          if (!main.contains(view) || ctx.root.querySelector('dialog[open]')) return
+          editor ??= inline(
+            ctx,
+            view,
+            definitions,
+            displayed,
+            { columns, data },
+            (row, values) =>
+              send({ type: 'query', ...db.write(t, 'UPDATE', values, identity(row)) }),
+            render,
+            writable,
+          )
+          if (action === 'edit') editor.edit(i, j, anchor)
+          else editor.clipboard(i, j, anchor, action)
+        })
+      }
       const view = grid(ctx.i18n, visible, displayed, {
         keys,
         references: definitions.map((field) => field.reference),
@@ -707,32 +737,13 @@ export async function mount(workspace: Context) {
         types: visible.map((n) => String(meta[fields.indexOf(n)]?.[1] ?? '')),
         draft: (i, j) => editor?.drafts.rows.get(i)?.get(visible[j]),
         edit: (i, j, anchor) => {
-          if (
-            !editable ||
-            !keyed(i) ||
-            definitions[j].automatic ||
-            definitions[j].primary ||
-            displayed[i][j] === undefined
-          ) {
+          if (!writable(i, j)) {
             if (!editor?.drafts.rows.size) edit(i)
             return
           }
-          run(async () => {
-            const { inline } = await import('./inline')
-            if (!main.contains(view) || ctx.root.querySelector('dialog[open]')) return
-            editor ??= inline(
-              ctx,
-              view,
-              definitions,
-              displayed,
-              { columns, data },
-              (row, values) =>
-                send({ type: 'query', ...db.write(t, 'UPDATE', values, identity(row)) }),
-              render,
-            )
-            editor.edit(i, j, anchor)
-          })
+          activate(i, j, anchor, 'edit')
         },
+        clipboard: activate,
         selected,
         select: (i, on) => {
           if (on) selected.add(i)

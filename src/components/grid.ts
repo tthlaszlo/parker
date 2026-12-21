@@ -16,6 +16,12 @@ export function grid(
     types?: string[]
     sort?: (i: number) => void
     edit?: (i: number, j: number, anchor: HTMLElement) => void
+    clipboard?: (
+      i: number,
+      j: number,
+      anchor: HTMLElement,
+      action: 'copy' | 'paste' | 'menu',
+    ) => void
     draft?: (i: number, j: number) => string | null | undefined
     select?: (i: number, on: boolean) => void
     selected?: Set<number>
@@ -186,6 +192,29 @@ export function grid(
             cell.prepend(trigger)
           }
           if (draft !== undefined) cell.style.boxShadow = 'inset 0 -3px var(--accent)'
+          const clipboard = options.clipboard
+          if (clipboard) {
+            cell.tabIndex = 0
+            cell.oncontextmenu = (event) => {
+              if (event.target !== cell) return
+              event.preventDefault()
+              cell.focus({ preventScroll: true })
+              clipboard(i, j, cell, 'menu')
+            }
+            cell.onkeydown = (event) => {
+              if (
+                event.target !== cell ||
+                !(event.ctrlKey || event.metaKey) ||
+                event.altKey ||
+                event.shiftKey
+              )
+                return
+              const key = event.key.toLowerCase()
+              if (key !== 'c' && key !== 'v') return
+              event.preventDefault()
+              if (!event.repeat) clipboard(i, j, cell, key === 'c' ? 'copy' : 'paste')
+            }
+          }
           cell.ondblclick = () => options.edit?.(i, j, cell)
         }
         r.append(cell)

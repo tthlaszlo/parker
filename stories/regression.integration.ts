@@ -504,3 +504,13 @@ test('studio / index editor', async ({ page }) => {
   await dialog.getByText('Cancel').click()
   await expect(dialog).toHaveCount(0)
 })
+
+test('studio / cell clipboard and protected key', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--cell-clipboard&viewMode=story')
+  const paste = page.getByRole('button', { name: 'Paste', exact: true })
+  await expect(paste).toBeEnabled()
+  await page.keyboard.press('Escape')
+  await page.getByRole('gridcell').first().click({ button: 'right' })
+  await expect(paste).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Copy', exact: true })).toBeEnabled()
+})
