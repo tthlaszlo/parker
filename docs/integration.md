@@ -165,6 +165,10 @@ Parker never executes the displayed DDL. Views retain on-demand index and foreig
 
 Select **Create table** in the sidebar. Parker uses the selected object's schema or the connection default in an empty catalog. In **Structure**, choose **Alter table** to add columns or rename one existing column. Mark multiple columns as primary to define a composite key. Key columns cannot be nullable. Adding a key is available only on a table without one.
 
+Edit **Table name** and choose **Rename table only**, or combine a rename with another change. Preview lists the rename first and uses the new name for the next statement. Confirmation sends each statement separately in order, stopping on failure. This is not atomic. If the second statement fails, close the error dialog to refresh the renamed table. Check the schema before submitting another change.
+
+For a new column, enter a **Generated expression** such as `quantity * 2`. Combine existing or earlier regular columns (ASCII identifiers starting with a letter or underscore) and unsigned decimal numbers with `+`, `-`, `*` or `/` within 256 characters. Leave the default blank, select Nullable and clear Primary key. PostgreSQL uses STORED and MySQL and MariaDB use VIRTUAL. The server checks type compatibility and version support.
+
 For existing columns, choose **Alter table → Change → Add constraint**. PostgreSQL, MySQL and MariaDB assign the constraint name. Use a server version that enforces the selected constraint.
 
 - **PRIMARY KEY** and **UNIQUE** use the index editor's ordered column picker. A second primary key is disabled.

@@ -277,3 +277,24 @@ export const Snippets: Story = {
     })
   },
 }
+
+export const GeneratedColumn: Story = {
+  args: { extended: true },
+  async play(context) {
+    await IndexEditor.play?.(context)
+    const root = context.canvasElement.querySelector('parker-studio')?.shadowRoot
+    const mode = root?.querySelector<HTMLSelectElement>('dialog select[aria-label="Change"]')
+    if (!mode) throw Error('Missing editor')
+    mode.value = 'Add columns'
+    mode.dispatchEvent(new Event('change'))
+    for (const [label, value] of [
+      ['Table name', 'portfolio'],
+      ['Column name', 'doubled'],
+      ['Generated expression', 'id * 2'],
+    ]) {
+      const field = root?.querySelector<HTMLInputElement>(`dialog input[aria-label="${label}"]`)
+      if (!field) throw Error('Missing field')
+      field.value = value
+    }
+  },
+}

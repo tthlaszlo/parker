@@ -8,6 +8,7 @@ export type Column = {
   type: string
   defaultValue: string
   nullable: boolean
+  generated?: string
   primary: boolean
 }
 
@@ -93,9 +94,39 @@ export function schemaDialect(config: Config) {
     throw Error(format(l.invalidDefault, { type }))
   }
 
+  function requireSupported() {
+    if (!pg && config.dialect !== 'mysql' && config.dialect !== 'mariadb')
+      throw Error(l.unsupportedChange)
+  }
+
+  function renameTable(t: Table, name: string) {
+    requireSupported()
+    if (name === t.name) throw Error(l.invalidRename)
+    const next = target({ ...t, name })
+    return pg
+      ? `ALTER TABLE ${target(t)} RENAME TO ${id(name)}`
+      : `RENAME TABLE ${target(t)} TO ${next}`
+  }
+
+  function expression(source: string, names: string[]) {
+    requireSupported()
+    if (source.length > 256 || /--|\/\*|\*\//.test(source)) throw Error(l.invalidExpression)
+    const tokens = source.split(/([+*/-])/)
+    return tokens
+      .map((part, i) => {
+        if (i % 2) return part
+        const token = part.trim()
+        if (/^\d{1,30}(?:\.\d{1,30})?$/.test(token)) return token
+        if (/^[A-Za-z_]\w*$/.test(token) && names.includes(token)) return id(token)
+        throw Error(l.invalidExpression)
+      })
+      .join(' ')
+  }
+
   function columns(t: Table, fields: Column[], existing?: { names: string[]; hasKey: boolean }) {
     if (!fields.length) throw Error(l.missingColumn)
     const used = new Set(existing?.names.map(key))
+    const available = [...(existing?.names ?? [])]
     const primary: string[] = []
     const definitions = fields.map((field) => {
       const { name, type, nullable } = field
@@ -103,6 +134,15 @@ export function schemaDialect(config: Config) {
       if (used.has(key(name))) throw Error(format(l.duplicateColumn, { name }))
       used.add(key(name))
       if (!types.includes(type)) throw Error(l.unsupportedType)
+      if (field.generated) {
+        if (field.defaultValue || field.primary || !nullable) throw Error(l.invalidExpression)
+        const sql = expression(field.generated, available)
+        return (
+          (existing ? 'ADD COLUMN ' : '') +
+          `${id(name)} ${type} GENERATED ALWAYS AS (${sql}) ${pg ? 'STORED' : 'VIRTUAL'}`
+        )
+      }
+      available.push(name)
       if (field.primary) {
         if (existing?.hasKey) throw Error(l.existingPrimary)
         if (nullable) throw Error(l.nullablePrimary)
@@ -176,5 +216,5 @@ export function schemaDialect(config: Config) {
     const verb = previous ? 'CREATE OR REPLACE' : 'CREATE'
     return `${verb} VIEW ${target(t)} AS\nSELECT ${names.map(id).join(', ')}\nFROM ${table(source)}`
   }
-  return { types, columns, constraint, createIndex, rename, view }
+  return { types, renameTable, columns, constraint, createIndex, rename, view }
 }

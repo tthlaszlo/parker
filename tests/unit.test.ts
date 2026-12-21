@@ -472,3 +472,41 @@ it('builds ordered constraints across SQL dialects and rejects unsupported draft
   for (const dialect of ['redis', 'valkey'] as const)
     expect(() => schemaDialect({ dialect }).constraint(t, existing, primary)).toThrow(/Unsupported/)
 })
+
+it('quotes table renames and restricts generated expressions', () => {
+  const t = { schema: 'shop', name: 'order' }
+  const existing = { names: ['qty'], hasKey: false }
+  const field = {
+    name: 'total',
+    type: 'INTEGER',
+    nullable: true,
+    primary: false,
+    defaultValue: '',
+    generated: 'qty*2',
+  }
+  for (const dialect of ['mysql', 'mariadb'] as const) {
+    const db = schemaDialect({ dialect })
+    expect(db.renameTable(t, 'a`b')).toBe('RENAME TABLE `shop`.`order` TO `shop`.`a``b`')
+    expect(db.columns(t, [field], existing)).toContain('GENERATED ALWAYS AS (`qty` * 2) VIRTUAL')
+  }
+  const pg = schemaDialect({ dialect: 'postgresql' })
+  expect(pg.renameTable(t, 'a"b')).toBe('ALTER TABLE "shop"."order" RENAME TO "a""b"')
+  for (const generated of [
+    'qty--2',
+    'qty/*1*/2',
+    'qty; DROP TABLE t',
+    'qty + unknown',
+    'total',
+    'random()',
+    'qty *',
+    'qty + 2 OR true',
+  ])
+    expect(() => pg.columns(t, [{ ...field, generated }], existing)).toThrow()
+  for (const patch of [{ primary: true }, { defaultValue: '1' }, { nullable: false }])
+    expect(() => pg.columns(t, [{ ...field, ...patch }], existing)).toThrow()
+  for (const dialect of ['redis', 'valkey'] as const) {
+    const db = schemaDialect({ dialect })
+    expect(() => db.renameTable(t, 'new')).toThrow(/Unsupported/)
+    expect(() => db.columns(t, [field], existing)).toThrow(/Unsupported/)
+  }
+})
