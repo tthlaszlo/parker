@@ -54,7 +54,7 @@ function queries(send: Context['send']) {
   return { query, all }
 }
 
-type Relation = Table & { view: boolean }
+type Relation = Table & { view: boolean; base?: boolean }
 
 function tableLoader(ctx: Context, name: string, keepFilters = false) {
   const { main } = ctx
@@ -92,6 +92,7 @@ export async function mount(workspace: Context) {
   const tables = (await catalog()).map(([schema, name, kind]) => ({
     schema: String(schema),
     name: String(name),
+    base: kind === 'BASE TABLE',
     view: kind === 'VIEW',
   }))
   if (!main.querySelector('.loading')) return
@@ -618,6 +619,7 @@ export async function mount(workspace: Context) {
           const alter = schemaButton(t.view ? 'alterView' : 'alterTable')
           alter.classList.add('primary')
           tools.append(schemaButton('createView'), alter)
+          if (t.base) tools.append(schemaButton('truncateTable'), schemaButton('dropTable'))
         }
         main.replaceChildren(head, content)
       }

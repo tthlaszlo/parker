@@ -626,3 +626,16 @@ test('studio / removing a view filter requires review', async ({ page }) => {
   await dialog.getByText('Cancel').click()
   await expect(dialog).toHaveCount(0)
 })
+
+for (const action of ['drop', 'truncate']) {
+  test(`studio / ${action} review`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=parker-studio--${action}-table&viewMode=story`)
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.locator('pre')).toContainText(action.toUpperCase() + ' TABLE')
+    await expect(dialog.getByText('Confirm change')).toBeDisabled()
+    await dialog.getByRole('checkbox').check()
+    await expect(dialog.getByText('Confirm change')).toBeEnabled()
+    await dialog.getByText('Cancel').click()
+    await expect(page.getByText('Alter table', { exact: true })).toBeVisible()
+  })
+}

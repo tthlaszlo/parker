@@ -529,3 +529,16 @@ it('quotes table renames and restricts generated expressions', () => {
     expect(() => db.columns(t, [field], existing)).toThrow(/Unsupported/)
   }
 })
+
+it('limits destructive SQL to one quoted base table', () => {
+  for (const dialect of ['postgresql', 'mysql', 'mariadb'] as const) {
+    const db = schemaDialect({ dialect })
+    const pg = dialect === 'postgresql'
+    const t = { schema: 'a"b', name: 'c`d' }
+    const target = pg ? '"a""b"."c`d"' : '`a"b`.`c``d`'
+    expect(db.destructive('dropTable', t)).toBe('DROP TABLE ' + target)
+    expect(db.destructive('truncateTable', t)).toBe(
+      (pg ? 'TRUNCATE TABLE ONLY ' : 'TRUNCATE TABLE ') + target,
+    )
+  }
+})

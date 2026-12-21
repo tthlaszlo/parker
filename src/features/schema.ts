@@ -6,7 +6,13 @@ import { schemaLabels } from '../messages/schema'
 import { sqlLabels } from '../messages/sql'
 import css from './schema.css?inline'
 
-export type SchemaAction = 'createTable' | 'alterTable' | 'createView' | 'alterView'
+export type SchemaAction =
+  | 'dropTable'
+  | 'truncateTable'
+  | 'createTable'
+  | 'alterTable'
+  | 'createView'
+  | 'alterView'
 type Messages = ReturnType<typeof labels<typeof schemaLabels>>
 type Generator = ReturnType<typeof schemaDialect>
 type Catalog = {
@@ -404,6 +410,7 @@ export function editSchema(
   const dialog = el('dialog', '', 'schema')
   dialog.setAttribute('aria-label', heading)
   const body = el('div')
+  const destructive = action === 'dropTable' || action === 'truncateTable'
   const alter = action === 'alterTable' || action === 'alterView'
   const view = action === 'createView' || action === 'alterView'
   const title = view ? l.viewName : l.tableName
@@ -412,8 +419,14 @@ export function editSchema(
   body.append(field(title, name))
   if (current?.schema) body.prepend(el('strong', format(l.schema, { name: current.schema })))
   const reviewInfo = el('div')
-  const generate =
-    view && current
+  if (destructive) {
+    if (!current) return
+    body.replaceChildren(el('strong', catalog.label(current)))
+    reviewInfo.append(el('strong', action === 'dropTable' ? l.dropWarning : l.truncateWarning))
+  }
+  const generate = destructive
+    ? (target: Table) => db.destructive(action, target)
+    : view && current
       ? viewForm(
           l,
           body,
@@ -440,7 +453,8 @@ export function editSchema(
     actions.replaceChildren(cancel, button(l.previewSql, review, 'primary'))
   }
   function review() {
-    const target = { schema: current?.schema ?? '', name: name.value }
+    const target =
+      destructive && current ? current : { schema: current?.schema ?? '', name: name.value }
     const statements: string[] = []
     const renamed = action === 'alterTable' && current && current.name !== target.name
     try {
@@ -475,7 +489,8 @@ export function editSchema(
           ctx.state.delete('schema')
           if (renamed) ctx.state.delete(`filters:${catalog.label(current)}`)
           ctx.state.delete(`filters:${label}`)
-          ctx.state.set('table', label)
+          if (action === 'dropTable') ctx.state.delete('table')
+          else ctx.state.set('table', label)
           ctx.refresh()
         }
         let completed = 0
@@ -517,13 +532,14 @@ export function editSchema(
     )
     reviewInfo.hidden = false
     actions.replaceChildren(cancel, confirm, back)
-    if (view) {
-      const ack = check(l.acknowledge, false)
+    if (view || destructive) {
+      const caption = destructive ? l.acceptLoss : l.acknowledge
+      const ack = check(caption, false)
       confirm.disabled = true
       ack.onchange = () => {
         confirm.disabled = !ack.checked
       }
-      actions.insertBefore(field(l.acknowledge, ack), confirm)
+      actions.insertBefore(field(caption, ack), confirm)
       confirm.addEventListener('click', () => {
         ack.disabled = true
       })
@@ -535,4 +551,8 @@ export function editSchema(
   dialog.onclose = () => dialog.remove()
   ctx.root.append(dialog)
   dialog.showModal()
+  if (destructive) {
+    review()
+    cancel.focus()
+  }
 }

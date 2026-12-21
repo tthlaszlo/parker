@@ -363,3 +363,23 @@ export const ViewDefinition: Story = {
     open.click()
   },
 }
+
+function tableReview(name: string): Story {
+  return {
+    args: { extended: true },
+    async play(context) {
+      await Structure.play?.(context)
+      const root = context.canvasElement.querySelector('parker-studio')?.shadowRoot
+      const open = await waitFor(() => {
+        const action = Array.from(root?.querySelectorAll('button') ?? []).find(
+          (b) => b.textContent === name,
+        )
+        if (!action) throw Error('Waiting for table actions')
+        return action
+      })
+      open.click()
+    },
+  }
+}
+export const DropTable = tableReview('Drop table')
+export const TruncateTable = tableReview('Truncate table')

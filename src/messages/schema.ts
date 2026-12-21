@@ -46,6 +46,9 @@ export const schemaLabels = {
   editSelect: 'Edit SELECT',
   visibility: 'Review which rows and columns will be visible. Security mode: {mode}.',
   definer: 'Current definer: {name}. Replacement assigns the executing account as definer.',
+  dropWarning: 'This permanently deletes the table and all its rows.',
+  truncateWarning: 'This permanently deletes all rows and keeps the table.',
+  acceptLoss: 'I understand the permanent data loss',
   acknowledge: 'I reviewed the filters, visibility and security mode',
   unavailable: 'Definition unavailable or replacement unsupported.',
   replaceWarning:

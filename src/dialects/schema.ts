@@ -254,6 +254,12 @@ export function schemaDialect(config: Config) {
   }
   return {
     types,
+    destructive(action: 'dropTable' | 'truncateTable', t: Table) {
+      validate(t.schema)
+      const command =
+        action === 'dropTable' ? 'DROP TABLE' : pg ? 'TRUNCATE TABLE ONLY' : 'TRUNCATE TABLE'
+      return `${command} ${target(t)}`
+    },
     renameTable,
     columns,
     constraint,

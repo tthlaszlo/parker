@@ -31,6 +31,8 @@ export const sqlLabels = {
   browseData: 'Browse data',
   back: 'Back',
   createTable: 'Create table',
+  dropTable: 'Drop table',
+  truncateTable: 'Truncate table',
   alterTable: 'Alter table',
   createView: 'Create view',
   alterView: 'Alter view',

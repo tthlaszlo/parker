@@ -67,7 +67,9 @@ test('hides schema actions under all three restrictions', async ({ page }) => {
     }, features)
     await page.getByText('Structure', { exact: true }).click()
     await expect(page.getByRole('table', { name: 'Columns' })).toContainText('PK')
-    await expect(page.getByRole('button', { name: /^(Create|Alter) (table|view)$/ })).toHaveCount(0)
+    await expect(
+      page.getByRole('button', { name: /^(Create|Alter|Drop|Truncate) (table|view)$/ }),
+    ).toHaveCount(0)
   }
 })
 
@@ -327,3 +329,60 @@ for (const failAddition of [false, true]) {
     },
   )
 }
+
+test('cancels, handles denial once, refreshes truncated rows and removes the active table', async ({
+  page,
+}) => {
+  const studio = page.locator('parker-studio')
+  await studio.evaluate((node) => {
+    const host = node as import('../src').ParkerStudio
+    const config = host.config
+    const query = config?.queryFn
+    if (!config || !query) throw Error('Missing fixture')
+    let writes = 0
+    host.dataset.writes = '0'
+    host.config = {
+      ...config,
+      dialect: 'postgresql',
+      features: { console: false },
+      queryFn: async (sql, params, options) => {
+        if (/^(DROP|TRUNCATE)/.test(sql)) {
+          host.dataset.writes = String(++writes)
+          host.dataset.statement = sql
+          if (writes === 1) throw Error('Permission denied')
+          return []
+        }
+        if (writes === 3 && sql.includes('information_schema.tables')) return []
+        if (writes === 2 && sql.includes('FROM "public"."projects"')) {
+          host.dataset.refreshed = 'yes'
+          return []
+        }
+        return query(sql, params, options)
+      },
+    }
+  })
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await click('Structure')
+  await click('Drop table')
+  await click('Cancel')
+  await expect(studio).toHaveAttribute('data-writes', '0')
+  for (const [index, name] of ['Drop table', 'Truncate table', 'Drop table'].entries()) {
+    await click(name)
+    const sql = (index === 1 ? 'TRUNCATE TABLE ONLY' : 'DROP TABLE') + ' "public"."projects"'
+    await expect(dialog.locator('pre')).toHaveText(sql)
+    await expect(dialog.getByText(/permanently deletes/)).toBeVisible()
+    await expect(dialog.getByText('Confirm change')).toBeDisabled()
+    await dialog.getByRole('checkbox').check()
+    await click('Confirm change')
+    await expect(studio).toHaveAttribute('data-statement', sql)
+    if (index === 0) {
+      await expect(dialog.getByRole('alert')).toContainText('Permission denied')
+      await click('Cancel')
+    } else if (index === 1) {
+      await expect(studio).toHaveAttribute('data-refreshed', 'yes')
+      await click('Structure')
+    } else await expect(page.getByText('No tables found.')).toBeVisible()
+    await expect(studio).toHaveAttribute('data-writes', String(index + 1))
+  }
+})

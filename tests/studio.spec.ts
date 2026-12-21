@@ -490,7 +490,7 @@ test('inline stage, cancel, guard navigation and read back', async ({ page }) =>
   await editor.press('Shift+Enter')
   await editor.pressSequentially('Second')
   await editor.press('Enter')
-  for (const name of ['1–50', 'Refresh data', 'Refresh schema']) {
+  for (const name of ['1–50', 'Refresh data', 'Refresh schema', 'Structure']) {
     await page.getByRole('button', { name, exact: true }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(page.getByText('First Second')).toHaveText('First\nSecond')
