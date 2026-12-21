@@ -1360,3 +1360,15 @@ dialog.draft::backdrop {
   background: var(--panel);
   border-bottom: 1px solid var(--line);
 }
+.output details {
+  min-width: 0;
+  max-height: 7em;
+  overflow: auto;
+}
+.output summary {
+  cursor: pointer;
+}
+.output details code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
