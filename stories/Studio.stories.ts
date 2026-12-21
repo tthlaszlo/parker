@@ -241,3 +241,28 @@ export const ConstraintEditor: Story = {
     mode.dispatchEvent(new Event('change'))
   },
 }
+
+export const Snippets: Story = {
+  async play({ canvasElement }) {
+    const studio = canvasElement.querySelector('parker-studio')
+    if (!studio?.config) throw Error()
+    studio.config = {
+      ...studio.config,
+      snippetStore: {
+        load: () => ({
+          folders: ['Reports', 'Empty'],
+          snippets: [{ name: 'Reports/sample.sql', text: 'SELECT 42' }],
+          active: 'Reports/sample.sql',
+        }),
+        save: () => {},
+      },
+    }
+    await waitFor(() => {
+      const tab = studio.shadowRoot?.querySelector<HTMLButtonElement>(
+        'button[title="SQL console"]:enabled',
+      )
+      if (!tab) throw Error()
+      tab.click()
+    })
+  },
+}

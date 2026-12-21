@@ -5,6 +5,7 @@ import { format, labels } from '../messages'
 import { consoleLabels } from '../messages/console'
 import { normalize } from '../transport'
 import type { QueryResult, Statement, StatementResult } from '../types'
+import { snippets } from './snippets'
 export function openConsole(ctx: Context, initial?: Statement) {
   const { side, main, send, run, state, config } = ctx
   if (ctx.signal.aborted) return
@@ -19,6 +20,7 @@ export function openConsole(ctx: Context, initial?: Statement) {
   const kv = ['valkey', 'redis'].includes(config.dialect)
   const editor = el('textarea')
   editor.setAttribute('aria-label', l.editor)
+  const library = snippets(ctx)
   let active =
     initial || config.features?.snippets === false ? '' : (state.get('activeSnippet') ?? '')
   const example = kv ? '["PING"]' : 'SELECT 1'
@@ -188,8 +190,75 @@ export function openConsole(ctx: Context, initial?: Statement) {
   runButton.classList.add('primary')
   tools.append(runButton)
   if (config.features?.snippets !== false) {
-    const names = () =>
-      [...state.keys()].filter((k) => k.startsWith('snippet:')).map((k) => k.slice(8))
+    const { names, folders, move, check, put, persist, importFiles } = library
+    const folder = select([], l.folderName)
+    folder.className = 'grow'
+    let selected = active.includes('/') ? active.split('/')[0] : ''
+    const prefix = () => (selected ? selected + '/' : '')
+    folder.onchange = () => {
+      selected = folder.value
+      draw()
+    }
+    function editFolder(rename: boolean) {
+      const field = input(l.folderName, rename ? selected : '')
+      dialog(ctx, rename ? l.renameFolder : l.newFolder, field, () => {
+        const name = field.value.trim()
+        check(name, true)
+        if (rename) changeFolder(name)
+        else {
+          state.set('folder:' + name, '')
+          selected = name
+          persist(active)
+          draw()
+        }
+      })
+    }
+    function changeFolder(to: string) {
+      const old = prefix()
+      state.delete('folder:' + selected)
+      if (to) state.set('folder:' + to, '')
+      selected = to
+      const target = (name: string) => (to ? prefix() + name.slice(old.length) : '')
+      for (const name of names()) if (name.startsWith(old)) move(name, target(name))
+      if (active.startsWith(old)) load(target(active))
+      else {
+        persist(active)
+        draw()
+      }
+    }
+    const renameFolder = tool('settings', l.renameFolder, () => editFolder(true))
+    const deleteFolder = tool('trash', l.deleteFolder, () =>
+      dialog(ctx, l.deleteFolder, el('p', selected), () => changeFolder(''), l.delete),
+    )
+    const picker = el('input')
+    picker.type = 'file'
+    picker.multiple = true
+    picker.accept = '.sql'
+    picker.hidden = true
+    picker.onchange = () => {
+      const files = Array.from(picker.files ?? [])
+      picker.value = ''
+      const destination = selected
+      run(async () => {
+        const first = await importFiles(files, prefix())
+        if (first) {
+          selected = destination
+          search.value = ''
+          load(first)
+        }
+      })
+    }
+    const rename = tool('settings', l.renameSnippet, () => {
+      const field = input(l.snippetName, active)
+      dialog(ctx, l.renameSnippet, field, () => {
+        const name = field.value.trim()
+        check(name)
+        move(active, name)
+        if (name.includes('/')) state.set('folder:' + name.split('/')[0], '')
+        selected = ''
+        load(name)
+      })
+    })
     const list = el('div', '', 'list')
     list.setAttribute('aria-label', l.snippets)
     const search = input(l.searchSnippets)
@@ -197,7 +266,7 @@ export function openConsole(ctx: Context, initial?: Statement) {
     box.append(icon('search'), search)
     function load(name: string) {
       active = name
-      state.set('activeSnippet', name)
+      persist(name)
       title.textContent = name || l.untitled
       editor.value = draft(name)
       params.value = state.get('params:' + name) ?? '[]'
@@ -211,9 +280,7 @@ export function openConsole(ctx: Context, initial?: Statement) {
         l.deleteSnippet,
         el('p', active),
         () => {
-          state.delete('snippet:' + active)
-          state.delete('draft:' + active)
-          state.delete('params:' + active)
+          move(active)
           load('')
         },
         l.delete,
@@ -221,13 +288,20 @@ export function openConsole(ctx: Context, initial?: Statement) {
     })
     function uniqueName() {
       let n = 1
-      while (names().includes(l.untitled + ' ' + n)) n++
-      return l.untitled + ' ' + n
+      while ([...names(), ...folders()].includes(prefix() + l.untitled + ' ' + n)) n++
+      return prefix() + l.untitled + ' ' + n
     }
     function draw() {
-      remove.disabled = !active
+      rename.disabled = remove.disabled = !active
+      renameFolder.disabled = deleteFolder.disabled = !selected
+      folder.replaceChildren(
+        new Option(l.allFolders, ''),
+        ...folders().map((f) => new Option(f, f)),
+      )
+      folder.value = selected
       list.replaceChildren()
       for (const name of ['', ...names()]) {
+        if (name && !name.startsWith(prefix())) continue
         const caption = name || l.untitled
         if (!caption.toLowerCase().includes(search.value.toLowerCase())) continue
         const item = tool('terminal', caption, () => load(name), true)
@@ -252,23 +326,32 @@ export function openConsole(ctx: Context, initial?: Statement) {
           load('')
         }),
       ),
+      bar(
+        folder,
+        tool('plus', l.newFolder, () => editFolder(false)),
+        renameFolder,
+        deleteFolder,
+      ),
+      ...(kv ? [] : [picker, tool('upload', l.importSql, () => picker.click(), true)]),
       list,
     )
     controls.append(
       tool('save', l.saveSnippet, () => {
-        const field = input(l.snippetName, active)
+        const field = input(l.snippetName, active || prefix())
         dialog(ctx, l.saveSnippet, field, () => {
           const name = field.value.trim()
-          if (!name) return
-          state.set('snippet:' + name, editor.value)
+          if (name !== active || !name) check(name)
+          put(name, editor.value)
+          if (!name.startsWith(prefix())) selected = ''
           state.delete('draft:' + name)
           state.set('params:' + name, params.value)
           active = name
-          state.set('activeSnippet', name)
+          persist(name)
           title.textContent = name
           draw()
         })
       }),
+      rename,
       remove,
     )
     draw()

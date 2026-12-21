@@ -22,6 +22,7 @@ export class ParkerStudio extends HTMLElement {
       return
     }
     if (
+      this.settings?.snippetStore !== c.snippetStore ||
       this.settings?.databaseId !== c.databaseId ||
       this.settings?.dialect !== c.dialect ||
       this.settings?.endpoint !== c.endpoint

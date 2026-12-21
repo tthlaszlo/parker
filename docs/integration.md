@@ -237,7 +237,7 @@ XLSX uses a separate download with text cells. Parker limits the uncompressed wo
 - Set `features.readOnly` to hide mutations and the console. `schemaReadOnly` retains row editing and hides schema operations and unrestricted console access. Enforce all permissions on the server.
 - `pageSize` defaults to 50. Metadata batches use `batchSizes.tables`, `columns`, `indexes` and `fks`. Views and primary keys are included in table and column discovery.
 - Use `onEvent` for ready and saved events, and `onError` to handle failures. Keep `keepAlive` off unless your framework temporarily detaches the element.
-- Filters, history and snippets are held in memory. Disconnecting normally aborts requests. Call `reset()` to discard session data.
+- Filters, history and snippets are held in memory by default. Disconnecting normally aborts requests. Call `reset()` to discard session data.
 - CSV import accepts up to 1,000 data rows and 5 MB with a matching header. Values are strings.
 - Use Next batch to page through collection values. Enter commands as JSON arrays such as `["GET","app:theme"]`.
 
@@ -250,6 +250,34 @@ Row counts are off by default. When enabled, a page with more rows triggers a se
 Table history, sidebar layout, editor settings, snippets and draft parameters live in component memory. Switching workspace modes aborts pending requests. Use distinct database IDs across connections and call `reset()` to clear the session. Full screen requires the embedding page to allow the Fullscreen API.
 
 Run all sends one request with the entire SQL buffer. Multi-statement support depends on the host. Explain sends the SQL with an `EXPLAIN` prefix. Treat both operations as unrestricted console requests when enforcing server permissions.
+
+### Snippets
+
+Use **New folder** to create a single-level folder. Select a folder to filter the list, rename it or delete it with its contents. Choose **New snippet** and save with the suggested folder prefix. Saving under another name creates a copy. **Rename snippet** moves the original. Names are case-sensitive. Duplicate paths, empty components, dot segments, backslashes and control characters are rejected.
+
+**Import SQL files** reads one or more nonempty UTF-8 .sql files (1 MiB total) into the selected folder, or the root under **All folders**. A conflict, invalid encoding or NUL rejects the entire batch. Parker preserves filenames including extensions and opens the first file without executing it. Review SQL before running it. Import checks file format only. Set `features.snippets` to false to hide these controls and skip storage.
+
+To persist saved text, empty folders and the active path, provide a stable synchronous `snippetStore` and a unique nonempty `databaseId` per connection. For example, with a host-managed user namespace and storage approved for SQL text:
+
+```ts
+import type { Config, SnippetScope } from '@tthlaszlo/db-studio'
+
+function snippetStore(userId: string): Config['snippetStore'] {
+  const key = ({ dialect, databaseId }: SnippetScope) =>
+    JSON.stringify(['parker', userId, dialect, databaseId])
+  return {
+    load(scope) {
+      const raw = localStorage.getItem(key(scope))
+      return raw === null ? undefined : JSON.parse(raw)
+    },
+    save(scope, snapshot) {
+      localStorage.setItem(key(scope), JSON.stringify(snapshot))
+    },
+  }
+}
+```
+
+Parker loads once on opening the console per session and saves a full snapshot on changes and selection. The snapshot contains `folders: string[]`, `snippets: { name: string, text: string }[]` and `active: string` (empty for the unnamed editor). Unsaved edits, parameters and history stay local. A missing ID or thrown storage error disables persistence for the session and displays a warning. Reset clears memory and reloads host data on next use. The host controls retention and access. Same-origin scripts can read local storage.
 
 ### Multiple console results
 

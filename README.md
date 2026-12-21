@@ -99,7 +99,7 @@ See the [integration guide](docs/integration.md) for the HTTP protocol, callback
 
 - **Browse** a table with server-side filters, sorting and pagination. Select a row to inspect or edit it. Updates and deletes require a complete primary key.
 - **Edit the schema** with forms to create tables, create indexes and constraints, add or rename columns and define or replace views. Review the [generated SQL](docs/integration.md#visual-schema-editor) before confirming a change.
-- **Query** the database in the SQL console. Run a selection with Ctrl/⌘ + Enter, format SQL, save session snippets and switch between grid and JSON results.
+- **Query** the database in the SQL console. Run a selection with Ctrl/⌘ + Enter, format SQL, manage [snippet folders and SQL imports](docs/integration.md#snippets) and switch between grid and JSON results.
 - **Transfer** data with CSV imports and CSV, JSON or XLSX exports. Export a selection, the current page or the filtered table. [Stream large CSV and JSON files](docs/integration.md#streaming-exports) to disk or a writable stream supplied by your app.
 - **Explore keys** with cursor-based scans. Inspect strings, hashes, lists, sets, sorted sets and streams. Edit strings, append collection entries and manage expiry.
 

@@ -25,7 +25,17 @@ export type ParametersConfig = {
   escapePercent?: boolean
   placeholder?: (index: number) => string
 }
+export type SnippetSnapshot = {
+  folders: string[]
+  snippets: { name: string; text: string }[]
+  active: string
+}
+export type SnippetScope = { databaseId: string; dialect: Dialect }
 export interface Config {
+  snippetStore?: {
+    load(scope: SnippetScope): SnippetSnapshot | undefined
+    save(scope: SnippetScope, data: SnippetSnapshot): void
+  }
   dialect: Dialect
   databaseId?: string
   endpoint?: string

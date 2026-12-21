@@ -534,3 +534,15 @@ test('studio / constraint editor', async ({ page }) => {
   await dialog.getByText('Cancel').click()
   await expect(dialog).toHaveCount(0)
 })
+
+test('studio / snippet folders', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--snippets&viewMode=story')
+  await expect(page.locator('.cm-content')).toHaveText('SELECT 42')
+  const folder = page.getByRole('combobox', { name: 'Folder name' })
+  await folder.selectOption('Empty')
+  const item = page.getByRole('button', { name: 'Reports/sample.sql' })
+  await expect(item).toHaveCount(0)
+  await folder.selectOption('')
+  await expect(item).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Delete folder and its snippets' })).toBeDisabled()
+})
