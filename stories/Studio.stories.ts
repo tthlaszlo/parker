@@ -303,3 +303,63 @@ export const GeneratedColumn: Story = {
     }
   },
 }
+
+export const FilteredView: Story = {
+  args: { extended: true },
+  async play(context) {
+    await Structure.play?.(context)
+    const root = context.canvasElement.querySelector('parker-studio')?.shadowRoot
+    const find = (text: string) =>
+      waitFor(() => {
+        const b = Array.from(root?.querySelectorAll('button') ?? []).find(
+          (b) => b.textContent === text && !b.disabled,
+        )
+        if (!b) throw Error('Waiting for ' + text)
+        return b
+      })
+    const create = await find('Create view')
+    create.click()
+    const add = await find('Add condition')
+    add.click()
+    for (const [label, value] of [
+      ['View name', 'selected_projects'],
+      ['Comparison value', '1'],
+    ]) {
+      const field = root?.querySelector<HTMLInputElement>(`dialog input[aria-label="${label}"]`)
+      if (!field) throw Error('Missing input')
+      field.value = value
+    }
+  },
+}
+
+export const ViewDefinition: Story = {
+  render() {
+    const studio = document.createElement('parker-studio')
+    studio.style.height = 'calc(100vh - 2rem)'
+    const fixture = sample(true)
+    studio.config = {
+      dialect: 'postgresql',
+      databaseId: 'filtered',
+      queryFn: async (sql, params) => {
+        if (sql.includes('information_schema.tables'))
+          return [{ ns: 'public', entity: 'projects', kind: 'VIEW' }]
+        if (sql.includes('pg_get_viewdef'))
+          return [{ definition: 'SELECT id, name FROM public.items WHERE id = 1;', mode: 'OWNER' }]
+        return fixture.queryFn(sql, params)
+      },
+    }
+    return studio
+  },
+  async play(context) {
+    await Structure.play?.(context)
+    const root = context.canvasElement.querySelector('parker-studio')?.shadowRoot
+    const open = await waitFor(() => {
+      const b = Array.from(root?.querySelectorAll('button') ?? []).find(
+        (b) => b.textContent === 'Alter view' && !b.disabled,
+      )
+      if (!b) throw Error('Waiting for view')
+      return b
+    })
+    open.click()
+  },
+}

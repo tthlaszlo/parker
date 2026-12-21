@@ -216,6 +216,7 @@ export async function mount(workspace: Context) {
           {
             tables,
             label,
+            definition: async (statement) => (await query(statement)).rows[0],
             fields: async (source) =>
               source === selectedTable
                 ? fields

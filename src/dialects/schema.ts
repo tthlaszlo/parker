@@ -25,7 +25,7 @@ type Constraint =
   | { kind: 'CHECK'; column: string; operator: string; value: string }
 
 export function schemaDialect(config: Config) {
-  const { id, table } = dialect(config)
+  const { id, table, build } = dialect(config)
   const l = labels(config, schemaLabels)
   const pg = config.dialect === 'postgresql'
   const types = [
@@ -209,12 +209,59 @@ export function schemaDialect(config: Config) {
     return `ALTER TABLE ${target(t)} RENAME COLUMN ${id(from)} TO ${id(to)}`
   }
 
-  function view(t: Table, source: Table, names: string[], previous?: string[]) {
+  function definition(t: Table) {
+    return build((b) =>
+      pg
+        ? `SELECT pg_get_viewdef(c.oid, true), CASE WHEN c.reloptions IS NULL THEN 'OWNER' ELSE array_to_string(c.reloptions, ', ') END
+    FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname=${b(t.schema)} AND c.relname=${b(t.name)} AND c.relkind='v'`
+        : `SELECT VIEW_DEFINITION, SECURITY_TYPE, CHECK_OPTION, DEFINER FROM information_schema.VIEWS WHERE TABLE_SCHEMA=${b(t.schema)} AND TABLE_NAME=${b(t.name)}`,
+    )
+  }
+  function replaceView(t: Table, sql: string, mode: string) {
+    requireSupported()
+    const body = sql.trim()
+    if (!/^select\b/i.test(body) || /;|\0|\/\*/.test(body)) throw Error(l.singleSelect)
+    if (pg ? mode !== 'OWNER' : mode !== 'INVOKER' && mode !== 'DEFINER')
+      throw Error(l.unsupportedChange)
+    // MySQL's prepared statement protocol accepts CREATE OR REPLACE VIEW.
+    const verb = config.dialect === 'mariadb' ? 'ALTER' : 'CREATE OR REPLACE'
+    return `${verb}${pg ? '' : ` SQL SECURITY ${mode}`} VIEW ${target(t)} AS\n${body}`
+  }
+  function view(
+    t: Table,
+    source: Table,
+    names: string[],
+    conditions: { column: string; operator: string; value: string }[] = [],
+  ) {
+    requireSupported()
     if (!names.length) throw Error(l.missingSourceColumn)
     if (t.schema === source.schema && key(t.name) === key(source.name)) throw Error(l.sameSource)
-    if (pg && previous?.some((name, i) => names[i] !== name)) throw Error(l.viewOrder)
-    const verb = previous ? 'CREATE OR REPLACE' : 'CREATE'
-    return `${verb} VIEW ${target(t)} AS\nSELECT ${names.map(id).join(', ')}\nFROM ${table(source)}`
+    const predicates = conditions.map(({ column, operator, value }) => {
+      if (operator === 'IS NULL' || operator === 'IS NOT NULL') return id(column) + ' ' + operator
+      if (!comparisons.includes(operator) || !value) throw Error(l.invalidCondition)
+      // Stored view definitions cannot contain parameter markers.
+      const quoted = literal({
+        type: 'VARCHAR(255)',
+        defaultValue: value,
+        name: column,
+        nullable: true,
+        primary: false,
+      })
+      return `${id(column)} ${operator} ${quoted}`
+    })
+    return `CREATE ${pg ? '' : 'SQL SECURITY INVOKER '}VIEW ${target(t)} AS\nSELECT ${names.map(id).join(', ')}\nFROM ${table(source)}${predicates.length ? '\nWHERE ' + predicates.join(' AND ') : ''}`
   }
-  return { types, renameTable, columns, constraint, createIndex, rename, view }
+  return {
+    types,
+    renameTable,
+    columns,
+    constraint,
+    createIndex,
+    rename,
+    view,
+    definition,
+    replaceView,
+    security: pg ? 'OWNER' : 'INVOKER',
+  }
 }

@@ -10,6 +10,7 @@ export type SchemaAction = 'createTable' | 'alterTable' | 'createView' | 'alterV
 type Messages = ReturnType<typeof labels<typeof schemaLabels>>
 type Generator = ReturnType<typeof schemaDialect>
 type Catalog = {
+  definition: (statement: ReturnType<Generator['definition']>) => Promise<unknown[] | undefined>
   tables: (Table & { view: boolean })[]
   label: (table: Table) => string
   fields: (table: Table) => Promise<string[]>
@@ -264,18 +265,96 @@ function viewForm(
   db: Generator,
   catalog: Catalog,
   current: Table,
-  previous?: string[],
+  reviewInfo: HTMLElement,
+  alter: boolean,
+  allowSql: boolean,
 ) {
-  const sources: Table[] = catalog.tables.filter((t) => !previous || t !== current)
+  const security = (mode: string) => el('p', format(l.visibility, { mode }))
+  if (alter) {
+    const original = el('pre', l.loadingColumns)
+    const editor = el('textarea')
+    editor.rows = 10
+    editor.style.width = '100%'
+    editor.setAttribute('aria-label', l.editSelect)
+    editor.disabled = true
+    const info = el('div')
+    info.append(el('strong', l.stored), original, el('p', l.replaceWarning))
+    body.append(info, field(l.editSelect, editor))
+    let mode = ''
+    void catalog
+      .definition(db.definition(current))
+      .then((row) => {
+        if (!body.isConnected) return
+        if (typeof row?.[0] !== 'string' || !row[0].trim()) throw Error()
+        original.textContent = row[0]
+        editor.value = row[0].trim().replace(/;$/, '')
+        mode = String(row[1])
+        info.append(security(mode))
+        if (row[3]) info.append(el('p', format(l.definer, { name: String(row[3]) })))
+        if (
+          !allowSql ||
+          (row[2] !== undefined && row[2] !== 'NONE') ||
+          ![db.security, 'DEFINER'].includes(mode)
+        ) {
+          info.append(el('p', l.unavailable))
+          return
+        }
+        editor.disabled = false
+      })
+      .catch(() => {
+        original.textContent = l.unavailable
+      })
+    return () => {
+      if (editor.disabled) throw Error(l.unavailable)
+      const sql = db.replaceView(current, editor.value, mode)
+      reviewInfo.replaceChildren(info.cloneNode(true))
+      if (/\bwhere\b/i.test(original.textContent ?? '') && !/\bwhere\b/i.test(editor.value))
+        reviewInfo.append(el('strong', l.removedWhere))
+      return sql
+    }
+  }
+  const sources: Table[] = catalog.tables
+  const conditions = el('div')
+  const predicates = new Map<
+    HTMLElement,
+    () => { column: string; operator: string; value: string }
+  >()
+  const add = button(l.addCondition, () => {
+    const row = el('div', '', 'definition')
+    const col = select(
+      choices.map((box) => box.value),
+      l.columnName,
+    )
+    const op = select([...comparisons, 'IS NULL', 'IS NOT NULL'], l.checkOperator)
+    const value = input(l.conditionValue)
+    op.onchange = () => {
+      value.disabled = op.value.startsWith('IS ')
+    }
+    row.append(
+      field(l.columnName, col),
+      field(l.checkOperator, op),
+      field(l.conditionValue, value),
+      button(l.removeCondition, () => {
+        predicates.delete(row)
+        row.remove()
+      }),
+    )
+    predicates.set(row, () => ({ column: col.value, operator: op.value, value: value.value }))
+    conditions.append(row)
+  })
+  reviewInfo.append(security(db.security))
   const source = select([l.sourcePrompt, ...sources.map(catalog.label)], l.source)
   const list = el('div', '', 'projection')
-  if (previous) body.append(el('p', l.replaceWarning))
-  body.append(field(l.source, source), list)
+
+  body.append(field(l.source, source), list, conditions, add, security(db.security))
   let revision = 0
   let choices: HTMLInputElement[] = []
   async function load() {
     const token = ++revision
     const t = sources[source.selectedIndex - 1]
+    add.disabled = true
+    predicates.clear()
+    conditions.replaceChildren()
     choices = []
     list.replaceChildren()
     if (!t) return
@@ -284,10 +363,11 @@ function viewForm(
       const names = await catalog.fields(t)
       if (token !== revision) return
       choices = names.map((name) => {
-        const box = check(name, !previous || previous.includes(name))
+        const box = check(name, true)
         box.value = name
         return box
       })
+      add.disabled = !choices.length
       list.replaceChildren(...choices.map((box) => field(box.value, box)))
     } catch (reason) {
       if (token === revision)
@@ -295,10 +375,8 @@ function viewForm(
     }
   }
   source.onchange = load
-  if (!previous) {
-    source.selectedIndex = sources.indexOf(current) + 1
-    void load()
-  }
+  source.selectedIndex = sources.indexOf(current) + 1
+  void load()
   return (t: Table) => {
     const selected = sources[source.selectedIndex - 1]
     if (!selected) throw Error(l.chooseSource)
@@ -306,7 +384,7 @@ function viewForm(
       t,
       selected,
       choices.filter((box) => box.checked).map((box) => box.value),
-      previous,
+      Array.from(predicates.values(), (read) => read()),
     )
   }
 }
@@ -333,9 +411,19 @@ export function editSchema(
   name.readOnly = action === 'alterView'
   body.append(field(title, name))
   if (current?.schema) body.prepend(el('strong', format(l.schema, { name: current.schema })))
+  const reviewInfo = el('div')
   const generate =
     view && current
-      ? viewForm(l, body, db, catalog, current, alter ? names : undefined)
+      ? viewForm(
+          l,
+          body,
+          db,
+          catalog,
+          current,
+          reviewInfo,
+          alter,
+          ctx.config.features?.console !== false,
+        )
       : tableForm(catalog, l, body, db, alter && current ? { names, hasKey, current } : undefined)
 
   const error = el('div', '', 'error')
@@ -346,6 +434,7 @@ export function editSchema(
   const actions = bar()
   const cancel = button(l.cancel, () => dialog.close())
   function edit() {
+    reviewInfo.hidden = true
     body.hidden = false
     preview.hidden = true
     actions.replaceChildren(cancel, button(l.previewSql, review, 'primary'))
@@ -426,11 +515,23 @@ export function editSchema(
       },
       'primary',
     )
+    reviewInfo.hidden = false
     actions.replaceChildren(cancel, confirm, back)
+    if (view) {
+      const ack = check(l.acknowledge, false)
+      confirm.disabled = true
+      ack.onchange = () => {
+        confirm.disabled = !ack.checked
+      }
+      actions.insertBefore(field(l.acknowledge, ack), confirm)
+      confirm.addEventListener('click', () => {
+        ack.disabled = true
+      })
+    }
     back.focus()
   }
   edit()
-  dialog.append(el('style', css), el('h3', heading), body, preview, error, actions)
+  dialog.append(el('style', css), el('h3', heading), body, reviewInfo, preview, error, actions)
   dialog.onclose = () => dialog.remove()
   ctx.root.append(dialog)
   dialog.showModal()
