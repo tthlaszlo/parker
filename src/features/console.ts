@@ -1,10 +1,10 @@
 import { grid } from '../components/grid'
 import { icon, tool } from '../core/icons'
 import { bar, button, type Context, dialog, el, input, loading, select } from '../core/ui'
-import { labels } from '../messages'
+import { format, labels } from '../messages'
 import { consoleLabels } from '../messages/console'
 import { normalize } from '../transport'
-import type { Statement } from '../types'
+import type { QueryResult, Statement, StatementResult } from '../types'
 export function openConsole(ctx: Context, initial?: Statement) {
   const { side, main, send, run, state, config } = ctx
   if (ctx.signal.aborted) return
@@ -67,32 +67,71 @@ export function openConsole(ctx: Context, initial?: Statement) {
       state.set('history', JSON.stringify(history))
       historyPicker.add(new Option(text.slice(0, 80), text), 1)
       if (historyPicker.options.length > 31) historyPicker.remove(31)
-      const json = () => el('pre', JSON.stringify(data, null, 2))
-      if (kv || !data || (!Array.isArray(data) && !data.rows)) {
-        output.replaceChildren(json())
+      if (kv || (!Array.isArray(data) && !data?.rows && !data?.statementResults)) {
+        output.replaceChildren(el('pre', JSON.stringify(data, null, 2)))
         return
       }
-      const { columns, rows } = normalize(data)
-      const panel = el('div', '', 'stack grow')
-      const table = () => {
-        panel.replaceChildren(grid(ctx.i18n, columns, rows))
-        if (!rows.length) panel.append(el('p', l.noRows))
+      if (!data.statementResults) {
+        output.replaceChildren()
+        renderResult(output, data)
+        return
       }
-      const controls = bar(
-        button(l.table, table),
-        button(l.json, () => panel.replaceChildren(json())),
-      )
-      if (config.features?.export !== false)
-        controls.append(
-          button(l.export, () =>
-            run(async () => {
-              ;(await import('./files')).exportDialog(ctx, columns, rows)
-            }),
-          ),
-        )
-      table()
-      output.replaceChildren(controls, panel)
+      const results: StatementResult[] = data.statementResults
+      if (!results.length) throw Error(l.requestFailed)
+      const tabs = el('div', '', 'segments')
+      tabs.style.overflowX = 'auto'
+      const body = el('div', '', 'stack grow')
+      output.replaceChildren(tabs, body)
+      results.forEach((entry, i) => {
+        let view: HTMLDivElement | undefined
+        const caption = format(entry.error ? l.failedQueryTab : l.queryTab, {
+          index: ctx.i18n.number(i + 1),
+        })
+        const tab = button(caption, () => {
+          for (const item of tabs.children)
+            item.setAttribute('aria-pressed', String(item.classList.toggle('active', item === tab)))
+          if (!view) {
+            view = el('div', '', 'stack grow')
+            body.replaceChildren(view)
+            if (entry.durationMs !== undefined)
+              view.append(
+                el(
+                  'span',
+                  format(l.queryDuration, { duration: ctx.i18n.number(entry.durationMs) }),
+                ),
+              )
+            if (entry.error) view.append(el('pre', entry.error.message || l.requestFailed))
+            else renderResult(view, entry.result)
+          } else body.replaceChildren(view)
+        })
+        tab.setAttribute('aria-pressed', 'false')
+        tabs.append(tab)
+      })
+      tabs.querySelector('button')?.click()
     })
+  function renderResult(view: HTMLElement, data: QueryResult) {
+    const json = () => el('pre', JSON.stringify(data, null, 2))
+    const { columns, rows } = normalize(data)
+    const panel = el('div', '', 'stack grow')
+    const table = () => {
+      panel.replaceChildren(grid(ctx.i18n, columns, rows))
+      if (!rows.length) panel.append(el('p', l.noRows))
+    }
+    const controls = bar(
+      button(l.table, table),
+      button(l.json, () => panel.replaceChildren(json())),
+    )
+    if (config.features?.export !== false)
+      controls.append(
+        button(l.export, () =>
+          run(async () => {
+            ;(await import('./files')).exportDialog(ctx, columns, rows)
+          }),
+        ),
+      )
+    table()
+    view.append(controls, panel)
+  }
   const sizes = [13, 15, 17, 19]
   const font = select(sizes.map(String), l.fontSize, sizes.map(ctx.i18n.number))
   font.onchange = () => {

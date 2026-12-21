@@ -478,3 +478,14 @@ test('studio / inline draft and discard', async ({ page }) => {
   await expect(page.getByText('Field Notes 1', { exact: true })).toBeVisible()
   await expect(page.getByText('Save changes')).toBeHidden()
 })
+
+test('studio / multiple results', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--multiple-results&viewMode=story')
+  const output = page.locator('.output')
+  await expect(output.getByRole('gridcell')).toHaveText('1')
+  await output.getByText('Query 2 · Error').click()
+  await expect(output).toContainText('Unknown column: missing')
+  await output.getByText('Query 3').click()
+  await expect(output.getByRole('gridcell')).toHaveText('2')
+  await expect(output.getByText('Export')).toBeVisible()
+})

@@ -240,3 +240,20 @@ Row counts are off by default. When enabled, a page with more rows triggers a se
 Table history, sidebar layout, editor settings, snippets and draft parameters live in component memory. Switching workspace modes aborts pending requests. Use distinct database IDs across connections and call `reset()` to clear the session. Full screen requires the embedding page to allow the Fullscreen API.
 
 Run all sends one request with the entire SQL buffer. Multi-statement support depends on the host. Explain sends the SQL with an `EXPLAIN` prefix. Treat both operations as unrestricted console requests when enforcing server permissions.
+
+### Multiple console results
+
+Existing single results need no changes. For SQL console requests, `queryFn` may return a `BatchResult`. HTTP hosts put the same object in the successful response’s `result` field.
+
+```json
+{
+  "statementResults": [
+    { "sql": "SELECT 1", "result": { "columns": ["value"], "rows": [[1]] }, "durationMs": 2 },
+    { "error": { "message": "Unknown column" }, "durationMs": 0 }
+  ]
+}
+```
+
+Supply a nonempty array in statement order. Each `StatementResult` contains either a standard `QueryResult` in `result` or a display-safe `error.message`. Optional `durationMs` is elapsed time in milliseconds. Optional `sql` identifies the executed statement independently of later editor changes and is currently reserved for query feedback.
+
+Each successful tab has its own Table and JSON views and exports only its own rows when export is enabled. Failed tabs show the host message as text. Rerunning clears all tabs. For a single batch failure, reject the callback or return the usual HTTP error envelope. Parker shows one error without inferring which statements ran or rolled back. It never splits or retries the batch.

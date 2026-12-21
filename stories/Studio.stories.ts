@@ -161,3 +161,36 @@ export const InlineDraft: Story = {
     editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
   },
 }
+
+export const MultipleResults: Story = {
+  async play({ canvasElement }) {
+    const studio = canvasElement.querySelector('parker-studio')!
+    const root = studio.shadowRoot!
+    const click = async (label: string) =>
+      (
+        await waitFor(() => {
+          const button = [...root.querySelectorAll('button')].find(
+            (item) => item.textContent === label,
+          )
+          if (!button) throw Error('Waiting for ' + label)
+          return button
+        })
+      ).click()
+    await click('SQL console')
+    const editor = await waitFor(() => {
+      const field = root.querySelector('textarea')
+      if (!field) throw Error('Waiting for editor')
+      return field
+    })
+    editor.value = 'SELECT 1; SELECT missing; SELECT 2'
+    editor.dispatchEvent(new Event('change'))
+    studio.config!.queryFn = async () => ({
+      statementResults: [
+        { result: [{ value: 1 }], durationMs: 2 },
+        { error: { message: 'Unknown column: missing' }, durationMs: 1 },
+        { result: [{ value: 2 }], durationMs: 4 },
+      ],
+    })
+    await click('Run all')
+  },
+}
