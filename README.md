@@ -34,7 +34,7 @@ The startup card shows progress as Parker prepares the workspace and loads the c
 - **Field editors** are shared by Add record, Edit and Duplicate. Pick an ENUM value, search a related table by key or name, or enter the key directly. The form also supports switches, dates, timestamps, exact numeric text, multiline text, JSON formatting, UUID generation and PostgreSQL arrays. Edit starts with every column set to Skip and writes only the values you enable. See [field metadata and limits](docs/integration.md#field-editors).
 - **Structure** shows precise column types, generated expressions, named constraints, indexes, incoming references and a DDL preview for PostgreSQL, MySQL and MariaDB tables. PostgreSQL also shows row security and policies. Schema edits still require a SQL preview and confirmation.
 - **SQL console** keeps searchable snippets beside the editor and displays results below it. Run executes the selection or the full editor when nothing is selected. Run all submits the entire editor in one request. Hosts can return [ordered statement results](docs/integration.md#multiple-console-results) for separate tabs with timings and errors. Explain prefixes the selected SQL or editor contents with `EXPLAIN`. Use a single statement for Explain.
-- **Settings** controls row density, schema grouping and optional row counts. **Tools** can open a JSON schema summary for copying or reset this instance after confirmation.
+- **Settings** controls row density, schema grouping and optional row counts. **Tools** offers a JSON schema summary and a table SQL preview with indexes. Copy the SQL or open a fresh console draft without running it. Reset requires confirmation.
 
 ## Database support
 
