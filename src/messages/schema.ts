@@ -6,6 +6,14 @@ export const schemaLabels = {
   defaultsHelp:
     'Leave defaults blank to omit them. Use unquoted text, true or false for booleans, YYYY-MM-DD for dates and CURRENT_TIMESTAMP for timestamps.',
   addColumns: 'Add columns',
+  renameTable: 'Rename table only',
+  generated: 'Generated expression',
+  generatedHelp:
+    'Optional: combine existing column names and numbers with +, -, * or / (for example id * 2). Leave defaults blank and allow NULL for generated columns.',
+  invalidExpression:
+    'Use existing columns and numbers with arithmetic operators only. Generated columns require Nullable, no default and no primary key.',
+  unsupportedChange: 'Unsupported schema change for this dialect.',
+  partialChange: 'Table renamed. The following change failed. Close to refresh the schema.',
   renameColumn: 'Rename column',
   createIndex: 'Create index',
   addConstraint: 'Add constraint',

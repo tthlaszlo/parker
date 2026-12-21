@@ -79,7 +79,7 @@ function constraintForm(
   body: HTMLElement,
   db: Generator,
   catalog: Catalog,
-  existing: { names: string[]; hasKey: boolean },
+  existing: { names: string[]; hasKey: boolean; current: Table },
 ) {
   const kind = select(['UNIQUE', 'PRIMARY KEY', 'FOREIGN KEY', 'CHECK'], l.constraintType)
   kind.options[1].disabled = existing.hasKey
@@ -143,7 +143,13 @@ function constraintForm(
         })
       case 'FOREIGN KEY':
         if (!reference) throw Error(l.chooseSource)
-        return db.constraint(t, existing, { kind: type, columns, reference, available, remote })
+        return db.constraint(t, existing, {
+          kind: type,
+          columns,
+          reference: catalog.label(reference) === catalog.label(existing.current) ? t : reference,
+          available,
+          remote,
+        })
       case 'PRIMARY KEY':
       case 'UNIQUE':
         return db.constraint(t, existing, { kind: type, columns })
@@ -158,13 +164,14 @@ function tableForm(
   l: Messages,
   body: HTMLElement,
   db: Generator,
-  existing?: { names: string[]; hasKey: boolean },
+  existing?: { names: string[]; hasKey: boolean; current: Table },
 ) {
   const list = el('div')
   const rows = new Map<HTMLElement, () => Column>()
   function add(first = false) {
     const name = input(l.columnName, first ? 'id' : '')
     const type = select(db.types, l.dataType)
+    const generated = input(l.generated)
     const value = input(l.defaultValue)
     value.placeholder = l.none
     const nullable = check(l.nullable, !first)
@@ -181,6 +188,7 @@ function tableForm(
       field(l.columnName, name),
       field(l.dataType, type),
       field(l.defaultValue, value),
+      field(l.generated, generated),
       field(l.nullable, nullable),
       field(l.primaryKey, primary),
       button(l.remove, () => {
@@ -193,6 +201,7 @@ function tableForm(
       name: name.value,
       type: type.value,
       defaultValue: value.value,
+      generated: generated.value,
       nullable: nullable.checked,
       primary: primary.checked,
     }))
@@ -204,6 +213,7 @@ function tableForm(
     list,
     button(l.addColumn, () => add().focus()),
     el('p', l.defaultsHelp, 'null'),
+    el('p', l.generatedHelp, 'null'),
   )
   const definitions = (t: Table) =>
     db.columns(
@@ -216,9 +226,9 @@ function tableForm(
     return definitions
   }
   const mode = select(
-    ['Add columns', 'Rename column', 'Create index', 'Add constraint'],
+    ['Add columns', 'Rename column', 'Create index', 'Add constraint', 'Rename table'],
     l.change,
-    [l.addColumns, l.renameColumn, l.createIndex, l.addConstraint],
+    [l.addColumns, l.renameColumn, l.createIndex, l.addConstraint, l.renameTable],
   )
   const from = select(existing.names, l.currentName)
   const to = input(l.newName)
@@ -230,7 +240,7 @@ function tableForm(
   const selected = orderedColumns(l, index, existing.names)
   const constraint = el('div')
   const generateConstraint = constraintForm(l, constraint, db, catalog, existing)
-  const panels = [columns, rename, index, constraint]
+  const panels = [columns, rename, index, constraint, el('div')]
   const panelHost = el('div')
   function syncMode() {
     panelHost.replaceChildren(panels[mode.selectedIndex])
@@ -239,6 +249,7 @@ function tableForm(
   syncMode()
   body.append(field(l.change, mode), panelHost)
   return (t: Table) => {
+    if (mode.selectedIndex === 4) return ''
     if (mode.selectedIndex === 3) return generateConstraint(t)
     if (mode.selectedIndex === 2)
       return db.createIndex(t, indexName.value, existing.names, selected)
@@ -319,13 +330,13 @@ export function editSchema(
   const view = action === 'createView' || action === 'alterView'
   const title = view ? l.viewName : l.tableName
   const name = input(title, alter ? current?.name : '')
-  name.readOnly = alter
+  name.readOnly = action === 'alterView'
   body.append(field(title, name))
   if (current?.schema) body.prepend(el('strong', format(l.schema, { name: current.schema })))
   const generate =
     view && current
       ? viewForm(l, body, db, catalog, current, alter ? names : undefined)
-      : tableForm(catalog, l, body, db, alter ? { names, hasKey } : undefined)
+      : tableForm(catalog, l, body, db, alter && current ? { names, hasKey, current } : undefined)
 
   const error = el('div', '', 'error')
   error.tabIndex = -1
@@ -341,9 +352,13 @@ export function editSchema(
   }
   function review() {
     const target = { schema: current?.schema ?? '', name: name.value }
-    let sql: string
+    const statements: string[] = []
+    const renamed = action === 'alterTable' && current && current.name !== target.name
     try {
-      sql = generate(target)
+      if (renamed) statements.push(db.renameTable(current, target.name))
+      const change = generate(target)
+      if (change) statements.push(change)
+      if (!statements.length) throw Error(l.invalidRename)
     } catch (reason) {
       error.textContent = reason instanceof Error ? reason.message : String(reason)
       error.focus()
@@ -351,7 +366,7 @@ export function editSchema(
     }
     error.replaceChildren()
     body.hidden = true
-    preview.textContent = sql
+    preview.textContent = statements.join(';\n')
     preview.hidden = false
     const back = button(l.backToForm, () => {
       edit()
@@ -364,11 +379,40 @@ export function editSchema(
         confirm.disabled = back.disabled = cancel.disabled = true
         confirm.textContent = l.applying
         dialog.oncancel = (event) => event.preventDefault()
+        function reload() {
+          dialog.close()
+          const label = catalog.label(target)
+          ctx.state.delete('catalog')
+          ctx.state.delete('schema')
+          if (renamed) ctx.state.delete(`filters:${catalog.label(current)}`)
+          ctx.state.delete(`filters:${label}`)
+          ctx.state.set('table', label)
+          ctx.refresh()
+        }
+        let completed = 0
         try {
-          await ctx.send({ type: 'query', sql })
+          for (const sql of statements) {
+            if (ctx.signal.aborted) return
+            await ctx.send({ type: 'query', sql })
+            completed++
+          }
+          if (ctx.signal.aborted) return
         } catch (reason) {
           if (ctx.signal.aborted) return
           const problem = reason instanceof Error ? reason : Error(String(reason))
+          if (completed) {
+            error.textContent = `${l.partialChange} ${problem.message}`
+            actions.replaceChildren(button(l.close, reload))
+            dialog.oncancel = (event) => {
+              event.preventDefault()
+              reload()
+            }
+            error.focus()
+            ctx.config.onError?.(new Error(l.partialChange, { cause: problem }), {
+              operation: 'schema',
+            })
+            return
+          }
           dialog.oncancel = null
           cancel.disabled = false
           edit()
@@ -377,14 +421,8 @@ export function editSchema(
           ctx.config.onError?.(problem, { operation: 'schema' })
           return
         }
-        dialog.close()
-        const label = catalog.label(target)
-        ctx.state.delete('catalog')
-        ctx.state.delete('schema')
-        ctx.state.delete(`filters:${label}`)
-        ctx.state.set('table', label)
-        ctx.refresh()
-        ctx.config.onEvent?.('saved', { count: 1 })
+        reload()
+        ctx.config.onEvent?.('saved', { count: completed })
       },
       'primary',
     )

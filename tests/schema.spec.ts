@@ -253,3 +253,77 @@ test('reviews composite foreign keys, cancels and refreshes after one confirmed 
   await expect(studio).toHaveAttribute('data-reloaded', 'yes')
   await expect(studio).toHaveAttribute('data-writes', '1')
 })
+
+for (const failAddition of [false, true]) {
+  test(
+    failAddition
+      ? 'reports partial rename success and refreshes without retrying'
+      : 'discards or applies rename before generated column and refreshes the new table',
+    async ({ page }) => {
+      const studio = page.locator('parker-studio')
+      await studio.evaluate((node, rejectAddition) => {
+        const host = node as import('../src').ParkerStudio
+        const config = host.config
+        const query = config?.queryFn
+        if (!config || !query) throw Error('Missing fixture')
+        const writes: string[] = []
+        host.dataset.writes = '[]'
+        host.config = {
+          ...config,
+          dialect: 'postgresql',
+          queryFn: async (sql, params, options) => {
+            if (sql.startsWith('ALTER TABLE')) {
+              writes.push(sql)
+              host.dataset.writes = JSON.stringify(writes)
+              if (rejectAddition && writes.length === 2) throw Error('Rejected addition')
+              return []
+            }
+            if (writes.length && sql.includes('information_schema.tables'))
+              return [
+                ['public', 'other', 'BASE TABLE'],
+                ['public', 'portfolio', 'BASE TABLE'],
+              ]
+            if (writes.length && Object.values(params ?? {}).includes('portfolio')) {
+              host.dataset.reloaded = 'yes'
+              return query(
+                sql,
+                Object.values(params ?? {}).map((value) =>
+                  value === 'portfolio' ? 'projects' : value,
+                ),
+                options,
+              )
+            }
+            return query(sql.replaceAll('"portfolio"', '"projects"'), params, options)
+          },
+        }
+      }, failAddition)
+      const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+      const dialog = page.getByRole('dialog')
+      const statements = [
+        'ALTER TABLE "public"."projects" RENAME TO "portfolio"',
+        'ALTER TABLE "public"."portfolio"\n  ADD COLUMN "doubled" INTEGER GENERATED ALWAYS AS ("id" * 2) STORED',
+      ]
+      await click('Structure')
+      for (const action of ['Cancel', 'Confirm change']) {
+        await click('Alter table')
+        await expect(dialog.getByLabel('Table name')).toHaveValue('projects')
+        await expect(dialog.getByLabel('Generated expression')).toHaveValue('')
+        await dialog.getByLabel('Table name').fill('portfolio')
+        await dialog.getByLabel('Column name').fill('doubled')
+        await dialog.getByLabel('Generated expression').fill('id * 2')
+        await click('Preview SQL')
+        await expect(dialog.locator('pre')).toHaveText(statements.join(';\n'))
+        await expect(studio).toHaveAttribute('data-writes', '[]')
+        await click(action)
+        if (failAddition && action === 'Confirm change') {
+          await expect(dialog.getByRole('alert')).toContainText('Table renamed.')
+          await expect(dialog.getByRole('alert')).toContainText('Rejected addition')
+          await dialog.getByRole('button', { name: 'Close' }).click()
+        }
+        await expect(dialog).toHaveCount(0)
+      }
+      await expect(studio).toHaveAttribute('data-writes', JSON.stringify(statements))
+      await expect(studio).toHaveAttribute('data-reloaded', 'yes')
+    },
+  )
+}

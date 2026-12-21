@@ -534,3 +534,16 @@ test('studio / constraint editor', async ({ page }) => {
   await dialog.getByText('Cancel').click()
   await expect(dialog).toHaveCount(0)
 })
+
+test('studio / generated column after table rename', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--generated-column&viewMode=story')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('Generated expression')).toHaveValue('id * 2')
+  await dialog.getByText('Preview SQL').click()
+  await expect(dialog.locator('pre')).toContainText('RENAME TO "portfolio";')
+  await expect(dialog.locator('pre')).toContainText('GENERATED ALWAYS AS ("id" * 2) STORED')
+  await dialog.getByText('Back to form').click()
+  await expect(dialog.getByLabel('Table name')).toHaveValue('portfolio')
+  await dialog.getByText('Cancel').click()
+  await expect(dialog).toHaveCount(0)
+})
