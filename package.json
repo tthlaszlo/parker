@@ -64,7 +64,7 @@
     "pg": "^8.23.1",
     "sql-formatter": "^15.10.0",
     "storybook": "^11.0.5",
-    "typescript": "~5.9.3",
+    "typescript": "~7.0.2",
     "vite": "^7.2.0",
     "vitest": "^4.0.0"
   }
