@@ -228,3 +228,16 @@ export const CellClipboard: Story = {
     cell.dispatchEvent(new MouseEvent('contextmenu'))
   },
 }
+
+export const ConstraintEditor: Story = {
+  args: { extended: true },
+  async play(context) {
+    await IndexEditor.play?.(context)
+    const mode = context.canvasElement
+      .querySelector('parker-studio')
+      ?.shadowRoot?.querySelector<HTMLSelectElement>('dialog select[aria-label="Change"]')
+    if (!mode) throw Error('Missing editor')
+    mode.value = 'Add constraint'
+    mode.dispatchEvent(new Event('change'))
+  },
+}

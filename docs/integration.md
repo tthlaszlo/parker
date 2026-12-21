@@ -165,6 +165,14 @@ Parker never executes the displayed DDL. Views retain on-demand index and foreig
 
 Select **Create table** in the sidebar. Parker uses the selected object's schema or the connection default in an empty catalog. In **Structure**, choose **Alter table** to add columns or rename one existing column. Mark multiple columns as primary to define a composite key. Key columns cannot be nullable. Adding a key is available only on a table without one.
 
+For existing columns, choose **Alter table → Change → Add constraint**. PostgreSQL, MySQL and MariaDB assign the constraint name. Use a server version that enforces the selected constraint.
+
+- **PRIMARY KEY** and **UNIQUE** use the index editor's ordered column picker. A second primary key is disabled.
+- **FOREIGN KEY** matches local and referenced columns by position. Choose a table (including the current table) and the same number of columns on each side. Changing tables clears the referenced selection. The server checks compatible types and referenced keys.
+- **CHECK** compares one column with a decimal number using `=`, `<>`, `<`, `<=`, `>` or `>=`. Use up to 30 digits on each side of the decimal point and an optional leading minus. Free-form SQL is unavailable.
+
+Review the generated ALTER TABLE statement. **Back to form** preserves the draft. **Cancel** discards it. **Confirm change** sends the statement once and refreshes the catalog on success.
+
 For a regular index, choose **Alter table → Change → Create index**. Enter the index name and add existing columns one at a time. Use **Move up**, **Move down** or **Remove** to adjust the indexed columns. **Preview SQL** shows the exact order. Cancel discards the draft. Confirming sends one CREATE INDEX statement and refreshes the catalog. Reopen **Structure → Indexes** to inspect the result.
 
 Choose a type from the dialect's list. Leave a default empty to omit it. Use signed integers, decimals with up to ten whole digits and two fractional digits, true or false, ISO dates, UUIDs or unquoted text as appropriate. Timestamp and datetime defaults accept CURRENT_TIMESTAMP. For MySQL and MariaDB, use VARCHAR for text keys and text defaults. Parker validates defaults and quotes text directly in the definition because these statements cannot bind stored defaults. Backslashes and control characters are unsupported in text defaults. Arbitrary expressions are unavailable.

@@ -440,3 +440,35 @@ it('quotes ordered index identifiers and rejects stale or duplicate columns', ()
   for (const columns of [[], ['missing'], [...names, ...names]])
     expect(() => pg.createIndex(t, 'idx', names, columns)).toThrow()
 })
+
+it('builds ordered constraints across SQL dialects and rejects unsupported drafts', () => {
+  const t = { schema: 'public', name: 'order' }
+  const columns = ['b', 'a']
+  const existing = { names: columns, hasKey: false }
+  const primary = { kind: 'PRIMARY KEY', columns } as const
+  const fk = {
+    kind: 'FOREIGN KEY' as const,
+    columns,
+    reference: { schema: 'other', name: 'parent' },
+    available: ['x', 'y'],
+    remote: ['y', 'x'],
+  }
+  const check = { kind: 'CHECK', column: 'a', operator: '>=', value: '-2.5' } as const
+  for (const dialect of ['postgresql', 'mysql', 'mariadb'] as const) {
+    const db = schemaDialect({ dialect })
+    const quote = (s: string) => (dialect === 'postgresql' ? s : s.replaceAll('"', '`'))
+    const prefix = 'ALTER TABLE "public"."order" ADD '
+    expect(db.constraint(t, existing, primary)).toBe(quote(prefix + 'PRIMARY KEY ("b", "a")'))
+    expect(db.constraint(t, existing, fk)).toBe(
+      quote(prefix + 'FOREIGN KEY ("b", "a") REFERENCES "other"."parent" ("y", "x")'),
+    )
+    expect(db.constraint(t, existing, check)).toBe(quote(prefix + 'CHECK ("a" >= -2.5)'))
+    expect(() => db.constraint(t, { ...existing, hasKey: true }, primary)).toThrow()
+    expect(() => db.constraint(t, existing, { ...fk, remote: ['x'] })).toThrow()
+    expect(() => db.constraint(t, existing, { ...fk, remote: ['x', 'z'] })).toThrow()
+    expect(() => db.constraint(t, existing, { ...check, value: '1); DROP TABLE t' })).toThrow()
+    expect(() => db.constraint(t, existing, { ...check, operator: 'OR' })).toThrow()
+  }
+  for (const dialect of ['redis', 'valkey'] as const)
+    expect(() => schemaDialect({ dialect }).constraint(t, existing, primary)).toThrow(/Unsupported/)
+})

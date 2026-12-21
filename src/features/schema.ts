@@ -1,5 +1,5 @@
 import { bar, button, type Context, el, input, select } from '../core/ui'
-import { type Column, schemaDialect } from '../dialects/schema'
+import { type Column, comparisons, schemaDialect } from '../dialects/schema'
 import type { Table } from '../dialects/sql'
 import { format, labels } from '../messages'
 import { schemaLabels } from '../messages/schema'
@@ -10,7 +10,7 @@ export type SchemaAction = 'createTable' | 'alterTable' | 'createView' | 'alterV
 type Messages = ReturnType<typeof labels<typeof schemaLabels>>
 type Generator = ReturnType<typeof schemaDialect>
 type Catalog = {
-  tables: Table[]
+  tables: (Table & { view: boolean })[]
   label: (table: Table) => string
   fields: (table: Table) => Promise<string[]>
 }
@@ -74,7 +74,87 @@ function orderedColumns(l: Messages, body: HTMLElement, names: string[]) {
   return selected
 }
 
+function constraintForm(
+  l: Messages,
+  body: HTMLElement,
+  db: Generator,
+  catalog: Catalog,
+  existing: { names: string[]; hasKey: boolean },
+) {
+  const kind = select(['UNIQUE', 'PRIMARY KEY', 'FOREIGN KEY', 'CHECK'], l.constraintType)
+  kind.options[1].disabled = existing.hasKey
+  const local = el('fieldset')
+  local.append(el('legend', l.localColumns))
+  const columns = orderedColumns(l, local, existing.names)
+  const foreign = el('fieldset')
+  const tables = catalog.tables.filter((t) => !t.view)
+  const source = select([l.sourcePrompt, ...tables.map(catalog.label)], l.referenceTable)
+  const list = el('div')
+  foreign.append(el('legend', l.referenceColumns), field(l.referenceTable, source), list)
+  let reference: Table | undefined
+  let available: string[] = []
+  let remote: string[] = []
+  let revision = 0
+  source.onchange = async () => {
+    const token = ++revision
+    reference = undefined
+    list.replaceChildren()
+    const table = tables[source.selectedIndex - 1]
+    if (!table) return
+    list.textContent = l.loadingColumns
+    try {
+      const names = await catalog.fields(table)
+      if (token !== revision) return
+      list.replaceChildren()
+      available = names
+      remote = orderedColumns(l, list, names)
+      reference = table
+    } catch (reason) {
+      if (token === revision)
+        list.textContent = reason instanceof Error ? reason.message : l.loadFailed
+    }
+  }
+  const condition = el('div')
+  const column = select(existing.names, l.columnName)
+  const operator = select(comparisons, l.checkOperator)
+  const value = input(l.checkValue)
+  condition.append(
+    field(l.columnName, column),
+    field(l.checkOperator, operator),
+    field(l.checkValue, value),
+  )
+  function sync() {
+    local.hidden = kind.value === 'CHECK'
+    foreign.hidden = kind.value !== 'FOREIGN KEY'
+    condition.hidden = !local.hidden
+  }
+  kind.onchange = sync
+  sync()
+  body.append(field(l.constraintType, kind), local, foreign, condition)
+  return (t: Table) => {
+    const type = kind.value
+    switch (type) {
+      case 'CHECK':
+        return db.constraint(t, existing, {
+          kind: type,
+          column: column.value,
+          operator: operator.value,
+          value: value.value,
+        })
+      case 'FOREIGN KEY':
+        if (!reference) throw Error(l.chooseSource)
+        return db.constraint(t, existing, { kind: type, columns, reference, available, remote })
+      case 'PRIMARY KEY':
+      case 'UNIQUE':
+        return db.constraint(t, existing, { kind: type, columns })
+      default:
+        throw Error(l.unsupportedConstraint)
+    }
+  }
+}
+
 function tableForm(
+  catalog: Catalog,
   l: Messages,
   body: HTMLElement,
   db: Generator,
@@ -135,11 +215,11 @@ function tableForm(
     body.append(columns)
     return definitions
   }
-  const mode = select(['Add columns', 'Rename column', 'Create index'], l.change, [
-    l.addColumns,
-    l.renameColumn,
-    l.createIndex,
-  ])
+  const mode = select(
+    ['Add columns', 'Rename column', 'Create index', 'Add constraint'],
+    l.change,
+    [l.addColumns, l.renameColumn, l.createIndex, l.addConstraint],
+  )
   const from = select(existing.names, l.currentName)
   const to = input(l.newName)
   const rename = el('div')
@@ -148,16 +228,18 @@ function tableForm(
   const indexName = input(l.indexName)
   index.append(field(l.indexName, indexName))
   const selected = orderedColumns(l, index, existing.names)
-  const panels = [columns, rename, index]
+  const constraint = el('div')
+  const generateConstraint = constraintForm(l, constraint, db, catalog, existing)
+  const panels = [columns, rename, index, constraint]
+  const panelHost = el('div')
   function syncMode() {
-    panels.forEach((panel, i) => {
-      panel.hidden = mode.selectedIndex !== i
-    })
+    panelHost.replaceChildren(panels[mode.selectedIndex])
   }
   mode.onchange = syncMode
   syncMode()
-  body.append(field(l.change, mode), ...panels)
+  body.append(field(l.change, mode), panelHost)
   return (t: Table) => {
+    if (mode.selectedIndex === 3) return generateConstraint(t)
     if (mode.selectedIndex === 2)
       return db.createIndex(t, indexName.value, existing.names, selected)
     if (mode.selectedIndex === 1) return db.rename(t, existing.names, from.value, to.value)
@@ -173,7 +255,7 @@ function viewForm(
   current: Table,
   previous?: string[],
 ) {
-  const sources = catalog.tables.filter((t) => !previous || t !== current)
+  const sources: Table[] = catalog.tables.filter((t) => !previous || t !== current)
   const source = select([l.sourcePrompt, ...sources.map(catalog.label)], l.source)
   const list = el('div', '', 'projection')
   if (previous) body.append(el('p', l.replaceWarning))
@@ -243,7 +325,7 @@ export function editSchema(
   const generate =
     view && current
       ? viewForm(l, body, db, catalog, current, alter ? names : undefined)
-      : tableForm(l, body, db, alter ? { names, hasKey } : undefined)
+      : tableForm(catalog, l, body, db, alter ? { names, hasKey } : undefined)
 
   const error = el('div', '', 'error')
   error.tabIndex = -1

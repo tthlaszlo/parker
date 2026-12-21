@@ -191,3 +191,65 @@ test('reviews ordered index columns and reloads metadata after confirmation', as
   await expect(page.getByRole('region', { name: 'Indexes' })).toContainText('by_name')
   await expect(studio).toHaveAttribute('data-writes', '1')
 })
+
+test('reviews composite foreign keys, cancels and refreshes after one confirmed constraint', async ({
+  page,
+}) => {
+  const studio = page.locator('parker-studio')
+  await studio.evaluate((node) => {
+    const host = node as import('../src').ParkerStudio
+    const config = host.config
+    const query = config?.queryFn
+    if (!config || !query) throw Error('Missing fixture')
+    host.dataset.writes = '0'
+    host.config = {
+      ...config,
+      dialect: 'postgresql',
+      queryFn: async (sql, params, options) => {
+        if (sql.startsWith('ALTER TABLE')) {
+          host.dataset.writes = String(Number(host.dataset.writes) + 1)
+          if (sql !== 'ALTER TABLE "public"."projects" ADD UNIQUE ("name", "id")')
+            throw Error('Unexpected change')
+          return []
+        }
+        if (host.dataset.writes === '1' && sql.includes('information_schema.tables'))
+          host.dataset.reloaded = 'yes'
+        return query(sql, params, options)
+      },
+    }
+  })
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await click('Structure')
+  for (const kind of ['FOREIGN KEY', 'UNIQUE']) {
+    await click('Alter table')
+    await dialog.getByLabel('Change').selectOption('Add constraint')
+    await dialog.getByLabel('Constraint type').selectOption(kind)
+    const add = async (group: string, name: string) => {
+      const fieldset = dialog.getByRole('group', { name: group })
+      await fieldset.getByLabel('Available column').selectOption(name)
+      await fieldset.getByText('Add column').click()
+    }
+    await add('Local columns', 'name')
+    await add('Local columns', 'id')
+    if (kind === 'FOREIGN KEY') {
+      await dialog.getByLabel('Referenced table').selectOption({ index: 1 })
+      await add('Referenced columns', 'id')
+      await click('Preview SQL')
+      await expect(dialog.getByRole('alert')).toContainText('same number')
+      await add('Referenced columns', 'name')
+    }
+    await click('Preview SQL')
+    await expect(dialog.locator('pre')).toHaveText(
+      'ALTER TABLE "public"."projects" ADD ' +
+        kind +
+        ' ("name", "id")' +
+        (kind === 'FOREIGN KEY' ? ' REFERENCES "public"."projects" ("id", "name")' : ''),
+    )
+    await expect(studio).toHaveAttribute('data-writes', '0')
+    await click(kind === 'UNIQUE' ? 'Confirm change' : 'Cancel')
+    await expect(dialog).toHaveCount(0)
+  }
+  await expect(studio).toHaveAttribute('data-reloaded', 'yes')
+  await expect(studio).toHaveAttribute('data-writes', '1')
+})
