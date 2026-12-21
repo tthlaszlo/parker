@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
 
@@ -67,7 +67,8 @@ function install() {
 }
 
 function checkTypes() {
-  const tsc = fileURLToPath(import.meta.resolve('typescript/bin/tsc'))
+  const manifest = fileURLToPath(import.meta.resolve('typescript/package.json'))
+  const tsc = join(dirname(manifest), JSON.parse(read(manifest)).bin.tsc)
   const check = (file, module, resolution) =>
     execFileSync(
       process.execPath,
