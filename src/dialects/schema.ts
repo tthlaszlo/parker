@@ -115,6 +115,18 @@ export function schemaDialect(config: Config) {
       : `CREATE TABLE ${target(t)} (\n  ${body}\n)`
   }
 
+  function createIndex(t: Table, name: string, available: string[], selected: string[]) {
+    validate(name)
+    if (!selected.length) throw Error(l.missingColumn)
+    const seen = new Set<string>()
+    for (const column of selected) {
+      if (!available.includes(column)) throw Error(l.unknownColumn)
+      if (seen.has(key(column))) throw Error(format(l.duplicateColumn, { name: column }))
+      seen.add(key(column))
+    }
+    return `CREATE INDEX ${id(name)} ON ${target(t)} (${selected.map(id).join(', ')})`
+  }
+
   function rename(t: Table, names: string[], from: string, to: string) {
     validate(to)
     if (!names.includes(from) || names.some((n) => key(n) === key(to))) throw Error(l.invalidRename)
@@ -128,5 +140,5 @@ export function schemaDialect(config: Config) {
     const verb = previous ? 'CREATE OR REPLACE' : 'CREATE'
     return `${verb} VIEW ${target(t)} AS\nSELECT ${names.map(id).join(', ')}\nFROM ${table(source)}`
   }
-  return { types, columns, rename, view }
+  return { types, columns, createIndex, rename, view }
 }

@@ -424,3 +424,19 @@ it('stages multiple cells and drops only reverted fields', async () => {
   drafts.stage(1, 'label', null, null)
   expect(drafts.rows.size).toBe(0)
 })
+
+it('quotes ordered index identifiers and rejects stale or duplicate columns', () => {
+  const t = { schema: 'public', name: 'order' }
+  const names = ['a"b', 'c`d']
+  const pg = schemaDialect({ dialect: 'postgresql' })
+  expect(pg.createIndex(t, 'x"', names, names)).toBe(
+    'CREATE INDEX "x""" ON "public"."order" ("a""b", "c`d")',
+  )
+  for (const dialect of ['mysql', 'mariadb'] as const) {
+    expect(schemaDialect({ dialect }).createIndex(t, 'x`', names, names)).toBe(
+      'CREATE INDEX `x``` ON `public`.`order` (`a"b`, `c``d`)',
+    )
+  }
+  for (const columns of [[], ['missing'], [...names, ...names]])
+    expect(() => pg.createIndex(t, 'idx', names, columns)).toThrow()
+})
