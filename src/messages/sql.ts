@@ -32,6 +32,7 @@ export const sqlLabels = {
   back: 'Back',
   createTable: 'Create table',
   dropTable: 'Drop table',
+  selectTable: 'Select {table}',
   truncateTable: 'Truncate table',
   alterTable: 'Alter table',
   createView: 'Create view',

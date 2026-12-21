@@ -67,6 +67,7 @@ test('hides schema actions under all three restrictions', async ({ page }) => {
     }, features)
     await page.getByText('Structure', { exact: true }).click()
     await expect(page.getByRole('table', { name: 'Columns' })).toContainText('PK')
+    await expect(page.locator('.list input[type=checkbox]')).toHaveCount(0)
     await expect(
       page.getByRole('button', { name: /^(Create|Alter|Drop|Truncate) (table|view)$/ }),
     ).toHaveCount(0)
@@ -386,3 +387,118 @@ test('cancels, handles denial once, refreshes truncated rows and removes the act
     await expect(studio).toHaveAttribute('data-writes', String(index + 1))
   }
 })
+
+test('reviews selected base tables, stops on failure and refreshes the catalog', async ({
+  page,
+}) => {
+  const studio = page.locator('parker-studio')
+  await studio.evaluate((node) => {
+    const host = node as import('../src').ParkerStudio
+    const config = host.config!
+    const query = config.queryFn!
+    let writes = 0
+    host.dataset.writes = '0'
+    host.config = {
+      ...config,
+      dialect: 'postgresql',
+      queryFn: async (sql, params, options) => {
+        if (sql.includes('information_schema.tables'))
+          return ['projects', 'teams', 'later', 'report', 'unknown']
+            .slice(writes ? 1 : 0)
+            .map((entity) => ({
+              ns: 'public',
+              entity,
+              kind: entity === 'report' ? 'VIEW' : entity === 'unknown' ? 'OTHER' : 'BASE TABLE',
+            }))
+        if (sql.startsWith('DROP')) {
+          host.dataset.writes = String(++writes)
+          if (writes === 2) throw Error('Denied')
+          return []
+        }
+        return query(sql, params, options)
+      },
+    }
+  })
+  const boxes = page.locator('.list input[type=checkbox]')
+  await expect(boxes).toHaveCount(3)
+  for (const box of await boxes.all()) await box.check()
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await click('Truncate')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('pre')).toContainText('TRUNCATE TABLE ONLY "public"."later"')
+  await click('Cancel')
+  await expect(studio).toHaveAttribute('data-writes', '0')
+  await click('Drop')
+  await expect(dialog.locator('pre')).toHaveText(
+    ['projects', 'teams', 'later'].map((name) => 'DROP TABLE "public"."' + name + '"').join(';\n'),
+  )
+  await dialog.getByRole('checkbox').check()
+  await click('Confirm change')
+  await expect(dialog.getByRole('alert')).toContainText('Completed 1. Failed at "public"."teams"')
+  await click('Close')
+  await expect(boxes).toHaveCount(2)
+  await expect(boxes.first()).not.toBeChecked()
+  await expect(studio).toHaveAttribute('data-writes', '2')
+  await boxes.first().check()
+  await studio.evaluate((node) => {
+    const host = node as import('../src').ParkerStudio
+    host.config = { ...host.config!, databaseId: 'other' }
+  })
+  await expect(boxes.first()).not.toBeChecked()
+})
+
+for (const interrupt of [false, true]) {
+  test(
+    interrupt ? 'connection change stops pending truncates' : 'refreshes after both truncates',
+    async ({ page }) => {
+      const studio = page.locator('parker-studio')
+      await studio.evaluate((node, pause) => {
+        const host = node as import('../src').ParkerStudio
+        const config = host.config!
+        const query = config.queryFn!
+        let writes = 0
+        host.config = {
+          ...config,
+          dialect: 'mysql',
+          queryFn: async (sql, params, options) => {
+            if (sql.startsWith('TRUNCATE')) {
+              host.dataset.writes = String(++writes)
+              if (pause)
+                await new Promise<void>((resolve) =>
+                  options.signal.addEventListener('abort', () => {
+                    host.dataset.aborted = 'yes'
+                    resolve()
+                  }),
+                )
+              return []
+            }
+            if (writes === 2 && sql.includes('information_schema.tables'))
+              host.dataset.refreshed = 'yes'
+            return query(sql, params, options)
+          },
+        }
+      }, interrupt)
+      const boxes = page.locator('.list input[type=checkbox]')
+      await boxes.nth(0).check()
+      await boxes.nth(1).check()
+      await page.getByRole('button', { name: 'Truncate', exact: true }).click()
+      const dialog = page.getByRole('dialog')
+      await expect(dialog.locator('li')).toHaveText(['projects', 'teams'])
+      await expect(dialog.locator('pre')).toHaveText(
+        'TRUNCATE TABLE `public`.`projects`;\nTRUNCATE TABLE `public`.`teams`',
+      )
+      await dialog.getByRole('checkbox').check()
+      await dialog.getByText('Confirm change').click()
+      if (interrupt) {
+        await expect(studio).toHaveAttribute('data-writes', '1')
+        await studio.evaluate((node) => {
+          const host = node as import('../src').ParkerStudio
+          host.config = { ...host.config!, databaseId: 'new' }
+        })
+        await expect(studio).toHaveAttribute('data-aborted', 'yes')
+      } else await expect(studio).toHaveAttribute('data-refreshed', 'yes')
+      await expect(boxes.first()).not.toBeChecked()
+      await expect(studio).toHaveAttribute('data-writes', interrupt ? '1' : '2')
+    },
+  )
+}

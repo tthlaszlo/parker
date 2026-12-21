@@ -649,3 +649,14 @@ test('studio / schema SQL', async ({ page }) => {
   await page.getByText('Open as new draft').click()
   await expect(page.getByLabel('Editor', { exact: true }).first()).toHaveValue(/CREATE TABLE/)
 })
+
+test('studio / selected tables review and reset', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--drop-selected&viewMode=story')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('pre')).toContainText('DROP TABLE "public"."teams"')
+  await expect(dialog.getByText('Confirm change')).toBeDisabled()
+  await dialog.getByText('Cancel').click()
+  await expect(page.locator('.bar strong').filter({ hasText: 'Tables (2)' })).toBeVisible()
+  await page.getByText('Clear selection', { exact: true }).click()
+  await expect(page.locator('.list input:checked')).toHaveCount(0)
+})

@@ -13,6 +13,13 @@ export const schemaLabels = {
   invalidExpression:
     'Use existing columns and numbers with arithmetic operators only. Generated columns require Nullable, no default and no primary key.',
   unsupportedChange: 'Unsupported schema change for this dialect.',
+  truncateSelected: 'Truncate',
+  dropSelected: 'Drop',
+  clearSelection: 'Clear selection',
+  dropSelectedWarning: 'This permanently deletes every listed table and all its rows.',
+  truncateSelectedWarning:
+    'This permanently deletes all rows from every listed table and keeps the tables.',
+  batchFailed: 'Completed {count}. Failed at {table}. Stopped. Close to refresh the schema.',
   partialChange: 'Table renamed. The following change failed. Close to refresh the schema.',
   renameColumn: 'Rename column',
   createIndex: 'Create index',

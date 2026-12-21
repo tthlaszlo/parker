@@ -490,6 +490,9 @@ test('inline stage, cancel, guard navigation and read back', async ({ page }) =>
   await editor.press('Shift+Enter')
   await editor.pressSequentially('Second')
   await editor.press('Enter')
+  await page.locator('.list input[type=checkbox]').first().check()
+  await page.getByRole('button', { name: 'Drop', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   for (const name of ['1–50', 'Refresh data', 'Refresh schema', 'Structure']) {
     await page.getByRole('button', { name, exact: true }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)

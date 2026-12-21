@@ -1,12 +1,12 @@
 import { decorate, icon, tool } from '../core/icons'
 import { bar, button, type Context, dialog, el, input, select } from '../core/ui'
 import type { Table } from '../dialects/sql'
-import { labels } from '../messages'
+import { format, labels } from '../messages'
 import { sqlLabels } from '../messages/sql'
 
 export function navigation(
   ctx: Context,
-  tables: (Table & { view: boolean })[],
+  tables: (Table & { view: boolean; base?: boolean })[],
   current: Table | undefined,
   label: (t: Table) => string,
   extras: HTMLElement[],
@@ -77,7 +77,16 @@ export function navigation(
   const toolbar = bar(searchBox, filter)
   top.classList.add('database')
   toolbar.classList.add('searchbar')
-  side.append(top, toolbar, list)
+  const selected = new Set<Table>()
+  const selection = el('div')
+  async function updateSelection() {
+    selection.hidden = !selected.size
+    if (selected.size) {
+      const { selectionBar } = await import('./selection')
+      selection.replaceChildren(selectionBar(ctx, selected, label, draw))
+    }
+  }
+  side.append(top, toolbar, selection, list)
   function draw() {
     const term = search.value.toLocaleLowerCase(locale)
     const type = Number(state.get('kind') ?? 0)
@@ -113,7 +122,19 @@ export function navigation(
           b.title = name
           b.dataset.table = name
           b.classList.toggle('active', name === active)
-          list.append(b)
+          if (create && t.base) {
+            const box = input(format(l.selectTable, { table: name }))
+            box.type = 'checkbox'
+            box.checked = selected.has(t)
+            box.onchange = () => {
+              if (box.checked) selected.add(t)
+              else selected.delete(t)
+              void updateSelection()
+            }
+            const row = el('div', '', 'relation')
+            row.append(box, b)
+            list.append(row)
+          } else list.append(b)
         }
       }
     }

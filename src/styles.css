@@ -1374,3 +1374,11 @@ dialog.draft::backdrop {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.list .relation {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.list .relation button {
+  min-width: 0;
+}

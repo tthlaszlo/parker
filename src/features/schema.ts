@@ -398,12 +398,14 @@ function viewForm(
 export function editSchema(
   ctx: Context,
   action: SchemaAction,
-  catalog: Catalog,
-  current?: Table,
+  catalog: Catalog | { label: Catalog['label']; targets: Table[] },
+  active?: Table,
   names: string[] = [],
   hasKey = false,
 ) {
   if (ctx.signal.aborted) return
+  const targets = 'targets' in catalog ? catalog.targets : undefined
+  const current = targets ? targets[0] : active
   const db = schemaDialect(ctx.config)
   const l = labels(ctx.config, schemaLabels)
   const heading = labels(ctx.config, sqlLabels)[action]
@@ -421,23 +423,38 @@ export function editSchema(
   const reviewInfo = el('div')
   if (destructive) {
     if (!current) return
+    if (targets) {
+      const list = el('ol')
+      for (const table of targets) list.append(el('li', catalog.label(table), 'mono'))
+      reviewInfo.append(list)
+    }
     body.replaceChildren(el('strong', catalog.label(current)))
-    reviewInfo.append(el('strong', action === 'dropTable' ? l.dropWarning : l.truncateWarning))
+    const warning = targets
+      ? action === 'dropTable'
+        ? l.dropSelectedWarning
+        : l.truncateSelectedWarning
+      : action === 'dropTable'
+        ? l.dropWarning
+        : l.truncateWarning
+    reviewInfo.prepend(el('strong', warning))
   }
-  const generate = destructive
-    ? (target: Table) => db.destructive(action, target)
-    : view && current
-      ? viewForm(
-          l,
-          body,
-          db,
-          catalog,
-          current,
-          reviewInfo,
-          alter,
-          ctx.config.features?.console !== false,
-        )
-      : tableForm(catalog, l, body, db, alter && current ? { names, hasKey, current } : undefined)
+  let generate: (target: Table) => string
+  if (destructive) generate = (target) => db.destructive(action, target)
+  else if (!('tables' in catalog)) return
+  else
+    generate =
+      view && current
+        ? viewForm(
+            l,
+            body,
+            db,
+            catalog,
+            current,
+            reviewInfo,
+            alter,
+            ctx.config.features?.console !== false,
+          )
+        : tableForm(catalog, l, body, db, alter && current ? { names, hasKey, current } : undefined)
 
   const error = el('div', '', 'error')
   error.tabIndex = -1
@@ -459,8 +476,11 @@ export function editSchema(
     const renamed = action === 'alterTable' && current && current.name !== target.name
     try {
       if (renamed) statements.push(db.renameTable(current, target.name))
-      const change = generate(target)
-      if (change) statements.push(change)
+      if (targets) statements.push(...targets.map(generate))
+      else {
+        const change = generate(target)
+        if (change) statements.push(change)
+      }
       if (!statements.length) throw Error(l.invalidRename)
     } catch (reason) {
       error.textContent = reason instanceof Error ? reason.message : String(reason)
@@ -488,8 +508,15 @@ export function editSchema(
           ctx.state.delete('catalog')
           ctx.state.delete('schema')
           if (renamed) ctx.state.delete(`filters:${catalog.label(current)}`)
-          ctx.state.delete(`filters:${label}`)
-          if (action === 'dropTable') ctx.state.delete('table')
+          if (!targets) ctx.state.delete(`filters:${label}`)
+          if (targets) {
+            for (const table of targets.slice(0, completed)) {
+              const key = catalog.label(table)
+              ctx.state.delete(`filters:${key}`)
+              if (action === 'dropTable' && ctx.state.get('table') === key)
+                ctx.state.delete('table')
+            }
+          } else if (action === 'dropTable') ctx.state.delete('table')
           else ctx.state.set('table', label)
           ctx.refresh()
         }
@@ -504,15 +531,21 @@ export function editSchema(
         } catch (reason) {
           if (ctx.signal.aborted) return
           const problem = reason instanceof Error ? reason : Error(String(reason))
-          if (completed) {
-            error.textContent = `${l.partialChange} ${problem.message}`
+          if (completed || targets) {
+            const message = targets
+              ? format(l.batchFailed, {
+                  count: String(completed),
+                  table: catalog.label(targets[completed]),
+                })
+              : l.partialChange
+            error.textContent = `${message} ${problem.message}`
             actions.replaceChildren(button(l.close, reload))
             dialog.oncancel = (event) => {
               event.preventDefault()
               reload()
             }
             error.focus()
-            ctx.config.onError?.(new Error(l.partialChange, { cause: problem }), {
+            ctx.config.onError?.(new Error(message, { cause: problem }), {
               operation: 'schema',
             })
             return
@@ -531,7 +564,7 @@ export function editSchema(
       'primary',
     )
     reviewInfo.hidden = false
-    actions.replaceChildren(cancel, confirm, back)
+    actions.replaceChildren(cancel, confirm, ...(targets ? [] : [back]))
     if (view || destructive) {
       const caption = destructive ? l.acceptLoss : l.acknowledge
       const ack = check(caption, false)

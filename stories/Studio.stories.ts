@@ -401,3 +401,25 @@ export const SchemaSql: Story = {
     }
   },
 }
+
+export const DropSelected: Story = {
+  args: { extended: true },
+  async play({ canvasElement }) {
+    const root = canvasElement.querySelector('parker-studio')?.shadowRoot
+    const boxes = await waitFor(() => {
+      const inputs = root?.querySelectorAll<HTMLInputElement>('.list input[type=checkbox]')
+      if (!inputs || inputs.length < 2) throw Error('Waiting for tables')
+      return inputs
+    })
+    boxes[0].click()
+    boxes[1].click()
+    const drop = await waitFor(() => {
+      const action = Array.from(root?.querySelectorAll('button') ?? []).find(
+        (b) => b.textContent === 'Drop',
+      )
+      if (!action) throw Error('Waiting for selection')
+      return action
+    })
+    drop.click()
+  },
+}
