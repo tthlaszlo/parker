@@ -54,7 +54,7 @@ test('keeps language, selection, dialogs and lazy editors local to each instance
   await expect(de.locator('.studio')).toHaveAttribute('lang', 'de-DE')
   await expect(de.getByText('Tabellen · 2')).toBeVisible()
   await expect(de.getByLabel('Tabellen suchen')).toBeVisible()
-  await expect(de.getByText('Refresh')).toBeVisible()
+  await expect(de.getByText('Refresh data')).toBeVisible()
   await en.getByLabel('Select row 1', { exact: true }).check()
   for (const n of [1, 2]) {
     await de.getByLabel(`Zeile ${n} auswählen`).check()

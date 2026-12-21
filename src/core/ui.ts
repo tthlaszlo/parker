@@ -95,6 +95,7 @@ export function dialog(
     submit,
     () =>
       ctx.run(async () => {
+        if (content instanceof HTMLFormElement && !content.reportValidity()) return
         save.disabled = true
         d.close()
         await action()

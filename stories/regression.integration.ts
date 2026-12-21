@@ -534,3 +534,33 @@ test('studio / constraint editor', async ({ page }) => {
   await dialog.getByText('Cancel').click()
   await expect(dialog).toHaveCount(0)
 })
+
+test('studio / paging', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--paging&viewMode=story')
+  const limit = page.getByLabel('Limit', { exact: true })
+  const offset = page.getByLabel('Offset', { exact: true })
+  const apply = page.getByRole('button', { name: 'Apply', exact: true })
+  await expect(limit).toHaveValue('50')
+  await expect(offset).toHaveValue('0')
+  for (const [take, skip] of [
+    ['0', '0'],
+    ['100001', '0'],
+    ['2', '-1'],
+    ['2', '0.5'],
+    ['', '0'],
+  ]) {
+    await limit.fill(take)
+    await offset.fill(skip)
+    await apply.click()
+    await expect(apply).toBeVisible()
+  }
+  await limit.fill('7')
+  await offset.fill('238')
+  await apply.click()
+  await expect(page.getByText('239–240')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeDisabled()
+  await page.getByText('Refresh data').click()
+  await expect(page.getByText('239–240')).toBeVisible()
+  await page.getByText('Previous', { exact: true }).click()
+  await expect(page.getByText('232–238')).toBeVisible()
+})

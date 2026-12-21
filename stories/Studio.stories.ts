@@ -35,6 +35,17 @@ export default {
 } satisfies Meta<Args>
 
 type Story = StoryObj<Args>
+export const Paging: Story = {
+  async play({ canvasElement }) {
+    const root = canvasElement.querySelector('parker-studio')?.shadowRoot
+    const range = await waitFor(() => {
+      const button = root?.querySelector<HTMLButtonElement>('.pagination button')
+      if (!button) throw Error('Waiting for page range')
+      return button
+    })
+    range.click()
+  },
+}
 export const Tables: Story = {}
 export const ReadOnly: Story = { args: { readOnly: true, dialect: 'mysql' } }
 export const NarrowDark: Story = { args: { narrow: true, mode: 'dark' } }
