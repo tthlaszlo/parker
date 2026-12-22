@@ -1,9 +1,45 @@
 import type { dialect, Table } from '../dialects/sql'
-import { normalize } from '../transport'
+import { normalize, transport } from '../transport'
 import type { Statement } from '../types'
 import type { Context } from './ui'
-export function setDiskUsage(state: Context['state'], enabled: boolean) {
-  if (enabled !== (state.get('diskUsage') === 'true')) state.delete('catalog')
+/** What one element keeps in memory for one connection, also while another view is shown. */
+export class Session extends Map<string, string> {
+  /** The table list, loading or complete, so that the next view can show it at once. */
+  listing?: ReturnType<typeof createListing>
+  private unsettled = false
+  /** The schema may have changed, so the next view reads the list and the columns again. */
+  forget() {
+    const { listing } = this
+    this.listing = undefined
+    listing?.release()
+  }
+  /** Sends a request that may change the schema. It may be applied even when it fails. */
+  async change<T>(signal: AbortSignal, send: () => Promise<T>) {
+    this.forget()
+    try {
+      return await send()
+    } finally {
+      // The server may still be working on a cancelled request, so the next list is not kept.
+      // One that was started meanwhile is forgotten here.
+      this.unsettled = signal.aborted && !this.listing
+      this.forget()
+    }
+  }
+  /** The kept list, or a new one unless that has failed. */
+  list(create: () => NonNullable<Session['listing']>) {
+    if (this.listing && this.listing.status !== 'failed') return this.listing
+    const listing = create()
+    this.listing = this.unsettled ? undefined : listing
+    this.unsettled = false
+    return listing
+  }
+  override clear() {
+    this.forget()
+    super.clear()
+  }
+}
+export function setDiskUsage(state: Session, enabled: boolean) {
+  if (enabled !== (state.get('diskUsage') === 'true')) state.forget()
   state.set('diskUsage', String(enabled))
 }
 /** Loads rows once per key and keeps the most recently used entries. Empty results are not kept. */
@@ -124,13 +160,21 @@ export function lastTable(state: Context['state']): (Table & { late: boolean }) 
 }
 
 /**
- * Lists the tables, from the cache or page by page. `tables` is updated in place, and tables
- * listed earlier stay the same objects, so they can be selected, cached or shown meanwhile.
+ * Lists the tables page by page. `tables` is updated in place, and tables listed earlier stay
+ * the same objects, so they can be selected, cached or shown meanwhile. The list outlives the
+ * view that started it, unless the session forgets it, and `open` hands it to each next view.
  */
-export function openCatalog(ctx: Context, db: ReturnType<typeof dialect>, batch: number) {
-  const { state, signal, config } = ctx
+function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: number) {
+  const { state, config, i18n } = ctx
+  const controller = new AbortController()
+  const { signal } = controller
+  const send = transport(config, signal)
+  // The view that shows the list, or what is left of the one that showed it last.
+  let view: Pick<Context, 'signal' | 'fail'> = ctx
   const sized = state.get('diskUsage') === 'true'
   const tables: Relation[] = []
+  // Columns of recently opened tables. Row data is never kept.
+  const columns = new Map<Relation, unknown[][]>()
   const listeners: ((grown: boolean) => void)[] = []
   // 'waiting' is 'loading' with an action held back until every table is listed.
   let status: 'loading' | 'waiting' | 'failed' | 'complete' = 'loading'
@@ -175,15 +219,14 @@ export function openCatalog(ctx: Context, db: ReturnType<typeof dialect>, batch:
     const max = config.batchSizes?.tables ? batch : 100000
     const pages = (make: (offset: number, size: number) => Statement, page: typeof paged) => {
       const rows: unknown[][] = []
-      return queries(ctx.send).all(make, batch, max, rows, () => page(() => rows))
+      return queries(send).all(make, batch, max, rows, () => page(() => rows))
     }
     if (!sized) return pages(db.tables, paged)
-    return (await import('../features/disk')).sizedCatalog(ctx, db, pages, paged)
+    const { sizedCatalog } = await import('../features/disk')
+    return sizedCatalog({ config, i18n, signal }, db, pages, paged)
   }
   async function list() {
     let partial: () => unknown[][] = () => []
-    // A change that deletes this entry also keeps the list read before it out of the cache.
-    state.set('catalog', '')
     try {
       const rows = await load((rows) => {
         partial = rows
@@ -193,20 +236,20 @@ export function openCatalog(ctx: Context, db: ReturnType<typeof dialect>, batch:
       })
       signal.throwIfAborted()
       merge(rows)
-      if (rows.length <= 2000 && state.has('catalog'))
-        state.set('catalog', JSON.stringify({ time: Date.now(), rows }))
       change('complete', true)
       firstPage()
       return true
     } catch (error) {
       // Before the first page the caller reports the failure.
       refuse(error)
-      if (!signal.aborted && tables.length) {
+      // A list that never arrived has failed too, so that the next view starts it again.
+      if (!tables.length) status = 'failed'
+      else if (!signal.aborted) {
         const rows = partial()
         const grown = rows.length > tables.length
         if (grown) merge(rows)
         change('failed', grown)
-        ctx.fail(error)
+        view.fail(error)
       }
       return false
     }
@@ -224,55 +267,97 @@ export function openCatalog(ctx: Context, db: ReturnType<typeof dialect>, batch:
       status === 'complete' ? [] : JSON.parse(state.get('schema') ?? '{"names":[]}').names
     state.set('schema', JSON.stringify({ ...shown, names: [...new Set([...previous, ...listed])] }))
   }
-  const cached = JSON.parse(state.get('catalog') || 'null')
-  if (cached && Date.now() - cached.time < 30000) {
-    merge(cached.rows)
-    status = 'complete'
-    firstPage()
-  } else whole = list()
-  return {
-    tables,
+  whole = list()
+  const listing = {
     get status() {
       return status
     },
-    /** Settles with the first page and rejects when that fails. Later failures use `ctx.fail`. */
-    ready,
-    retry,
-    /** Resolves once every table is listed, or with false when that fails. Starts a failed list again. */
-    whole() {
-      if (status === 'failed') retry()
-      if (status === 'loading') change('waiting')
-      return whole
+    /** Stops loading a forgotten list once no view shows it. */
+    release() {
+      if (view.signal.aborted && state.listing !== listing) controller.abort()
     },
-    listen(listener: (grown: boolean) => void) {
-      listeners.push(listener)
-    },
-    /** Whether the table is listed or may still be. MySQL and MariaDB list one database. */
-    has: (table: Table) =>
-      tables.some((t) => same(t, table)) ||
-      (status !== 'complete' &&
-        (config.dialect === 'postgresql' || tables[0]?.schema === table.schema)),
-    /** Looks one table up without waiting for the list. */
-    async find(table: Table) {
-      try {
-        const rows = await queries(ctx.send).read(db.tables(0, 1, '', table), catalogFields)
-        const found = rows.map(relation).find((t) => same(t, table))
-        if (!found) return
-        pinned = tables.find((t) => same(t, table)) ?? found
-        return pinned
-      } catch {
-        // The list still finds it.
+    open(next: Context) {
+      view = next
+      const reused = tables.length > 0 || status !== 'loading'
+      if (status === 'waiting') status = 'loading'
+      next.signal.addEventListener('abort', () => {
+        listeners.length = 0
+        // Lets go of the elements of the view that was left.
+        view = { signal: next.signal, fail() {} }
+        listing.release()
+      })
+      // A view that was left must not act on what arrives later.
+      const current = (listed: boolean) => listed && !next.signal.aborted
+      return {
+        tables,
+        columns,
+        /** Whether nothing was listed before this view. */
+        fresh: !reused,
+        get status() {
+          return status
+        },
+        /** Settles with the first page and rejects when that fails. Later failures use `ctx.fail`. */
+        get ready() {
+          return ready.then(() => next.signal.throwIfAborted())
+        },
+        retry,
+        /** Resolves once every table is listed, or with false when that fails. Starts a failed list again. */
+        whole() {
+          if (status === 'failed') retry()
+          if (status === 'loading') change('waiting')
+          return whole.then(current)
+        },
+        listen(listener: (grown: boolean) => void) {
+          listeners.push(listener)
+        },
+        /** Whether the table is listed or may still be. MySQL and MariaDB list one database. */
+        has: (table: Table) =>
+          tables.some((t) => same(t, table)) ||
+          (status !== 'complete' &&
+            (config.dialect === 'postgresql' || tables[0]?.schema === table.schema)),
+        /** Looks one table up without waiting for the list. */
+        async find(table: Table) {
+          if (pinned && same(pinned, table)) return pinned
+          try {
+            const rows = await queries(next.send).read(db.tables(0, 1, '', table), catalogFields)
+            const found = rows.map(relation).find((t) => same(t, table))
+            if (!found) return
+            pinned = tables.find((t) => same(t, table)) ?? found
+            return pinned
+          } catch {
+            // The list still finds it.
+          }
+        },
+        /** Records the open table, so that the next visit can read it early. */
+        remember({ schema, name }: Relation) {
+          const late = !tables.slice(0, batch).some((t) => t.schema === schema && t.name === name)
+          state.set('last', JSON.stringify({ schema, name, late }))
+        },
+        completion(table: Table, columns: string[]) {
+          shown = { table: table.name, columns }
+          saveNames()
+        },
+        /** A failed read may mean that the table changed outside Parker. */
+        drop(table: Relation) {
+          // Requests cancelled by leaving the view say nothing about the table.
+          if (!next.signal.aborted) columns.delete(table)
+        },
+        /** Reloads for a table without columns that an earlier view listed: it may be gone. */
+        vanished() {
+          // A reload would close a dialog opened in the meantime.
+          if (!reused || next.root.querySelector('dialog[open]')) return false
+          state.forget()
+          next.refresh()
+          return true
+        },
       }
     },
-    /** Records the open table, so that the next visit can read it early. */
-    remember({ schema, name }: Relation) {
-      const late = !tables.slice(0, batch).some((t) => t.schema === schema && t.name === name)
-      state.set('last', JSON.stringify({ schema, name, late }))
-    },
-    completion(table: Table, columns: string[]) {
-      shown = { table: table.name, columns }
-      saveNames()
-    },
   }
+  return listing
+}
+
+/** Shows the list that the session kept, or starts a new one. */
+export function openCatalog(ctx: Context, db: ReturnType<typeof dialect>, batch: number) {
+  return ctx.state.list(() => createListing(ctx, db, batch)).open(ctx)
 }
 export type Catalog = ReturnType<typeof openCatalog>

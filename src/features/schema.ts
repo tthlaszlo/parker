@@ -516,7 +516,6 @@ export function editSchema(
         function reload() {
           dialog.close()
           const label = catalog.label(target)
-          ctx.state.delete('catalog')
           ctx.state.delete('schema')
           if (renamed) ctx.state.delete(`filters:${catalog.label(current)}`)
           if (!targets) ctx.state.delete(`filters:${label}`)
@@ -535,7 +534,7 @@ export function editSchema(
         try {
           for (const sql of statements) {
             if (ctx.signal.aborted) return
-            await ctx.send({ type: 'query', sql })
+            await ctx.state.change(ctx.signal, () => ctx.send({ type: 'query', sql }))
             completed++
           }
           if (ctx.signal.aborted) return

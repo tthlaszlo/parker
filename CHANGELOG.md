@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Returned from the console with one request for the rows, by keeping the table list of any size and the columns of opened tables in memory. A list still loading keeps loading in the console. Statements that may change the schema load both again, so tables created in the console appear at once. Refresh the schema to pick up changes made outside Parker.
 - Made the sidebar usable as soon as the first catalog page arrives, with the rest listed in the background behind a status line and a retry. The first table's columns are read along with the catalog, and the last opened table opens without waiting for the full list. Without `batchSizes.tables`, the pages after the first hold 100,000 tables.
 - Loaded **Structure** sections in parallel, so it takes about as long as the slowest read. On MariaDB, **Referenced by** now searches the current database and offers **Search other databases** for the rest.
 - Sent the first query about one request round trip sooner after loading, by shipping the shared modules as one `core` file and requesting the grid together with the tables view. Copy the whole `dist` directory when updating.

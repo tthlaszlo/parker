@@ -1,5 +1,6 @@
 import { grid } from '../components/grid'
 import { icon, tool } from '../core/icons'
+import { keepsSchema } from '../core/sql-text'
 import { bar, button, type Context, dialog, el, input, loading, select } from '../core/ui'
 import { format, labels } from '../messages'
 import { consoleLabels } from '../messages/console'
@@ -73,11 +74,11 @@ export function openConsole(ctx: Context, initial?: Statement) {
         timer.remove()
       }
       ctx.signal.addEventListener('abort', stop)
+      const request = () =>
+        send(kv ? { type: 'command', args: values } : { type: 'query', sql, params: values })
       let data: Awaited<ReturnType<typeof send>>
       try {
-        data = await send(
-          kv ? { type: 'command', args: values } : { type: 'query', sql, params: values },
-        )
+        data = await (keepsSchema(sql) ? request() : state.change(ctx.signal, request))
         ctx.signal.throwIfAborted()
       } finally {
         stop()

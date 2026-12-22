@@ -52,7 +52,7 @@ export async function mount(workspace: Context) {
   const catalog = openCatalog(workspace, db, batch)
   const { tables } = catalog
   // These reads travel with the first catalog page.
-  const fresh = catalog.status !== 'complete'
+  const { fresh } = catalog
   const early =
     fresh && (saved || !wanted) ? earlyColumns(workspace.send, db, columnBatch, saved) : undefined
   const lookup = fresh && saved?.late ? catalog.find(saved) : undefined
@@ -84,8 +84,8 @@ export async function mount(workspace: Context) {
     }
   }
   const create = ddl ? button(l.createTable, () => {}) : undefined
-  // Lives as long as this workspace. A schema refresh, schema edit or console visit mounts a new one.
-  const columnCache = new Map<Relation, unknown[][]>()
+  // Outlives this view until the schema may have changed.
+  const columnCache = catalog.columns
   let controller: AbortController | undefined
   let chosen = false
   const { head, header, open, choose } = navigation(
@@ -244,7 +244,10 @@ export async function mount(workspace: Context) {
       return
     }
     const t = selectedTable
-    if (!fields.length) throw Error(l.noColumns)
+    if (!fields.length) {
+      if (catalog.vanished()) return
+      throw Error(l.noColumns)
+    }
     catalog.completion(t, fields)
     const editable = !flags?.readOnly && !t.view
     const pref = 'filters:' + label(t)
@@ -361,8 +364,7 @@ export async function mount(workspace: Context) {
         result = await query(statement, names)
       } catch (error) {
         if (!main.contains(pending)) return
-        // The columns may have changed outside Parker, so read them again next time.
-        columnCache.delete(t)
+        catalog.drop(t)
         if (!loader)
           pending.replaceWith(bar(tool('refresh', l.retryTable, () => run(render), true)))
         throw error
