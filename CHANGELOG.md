@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Made the sidebar usable as soon as the first catalog page arrives, with the rest listed in the background behind a status line and a retry. The first table's columns are read along with the catalog, and the last opened table opens without waiting for the full list. Without `batchSizes.tables`, the pages after the first hold 100,000 tables.
 - Showed known columns at once and skeletons for the other sections while **Structure** loads, and kept column names on one line.
 - Kept scrolling smooth in long table lists by holding only nearby rows in the document.
 - Fixed opening tables and **Structure** on MariaDB servers with very large catalogs, where column and constraint reads scanned every table. Incoming references load on request above 1,000 tables.

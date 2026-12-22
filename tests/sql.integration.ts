@@ -142,6 +142,14 @@ for (const engine of Object.keys(images) as Engine[]) {
         await query({ sql: 'ALTER TABLE entries ENABLE ROW LEVEL SECURITY' })
         await query({ sql: 'CREATE POLICY visible_entries ON entries FOR SELECT USING (item > 0)' })
       }
+      // The reads that shorten startup name the table the catalog lists first.
+      const startup = dialect({ dialect: engine })
+      const [schema, name] = (await query(startup.tables(0, 1))).rows[0] as string[]
+      const named = await query(startup.columns({ schema, name }))
+      const early = await query(startup.columns())
+      expect(early.rows).toEqual(named.rows.map((row) => [...(row as unknown[]), schema, name]))
+      const found = await query(startup.tables(0, 1, '', { schema, name }))
+      expect(found.rows).toEqual([[schema, name, 'BASE TABLE']])
       if (engine === 'mariadb') {
         // A full scan opens every table, which stalls servers with very large catalogs.
         const db = dialect({ dialect: engine })

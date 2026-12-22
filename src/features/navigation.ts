@@ -1,4 +1,10 @@
-import { appendRows } from '../core/catalog'
+import {
+  appendRows,
+  type Catalog,
+  listingNote,
+  type Relation,
+  rememberTable,
+} from '../core/catalog'
 import { decorate, icon, tool } from '../core/icons'
 import { bar, button, type Context, dialog, el, input, select } from '../core/ui'
 import type { Table } from '../dialects/sql'
@@ -7,11 +13,11 @@ import { sqlLabels } from '../messages/sql'
 
 export function navigation(
   ctx: Context,
-  tables: (Table & { view: boolean; base?: boolean; size?: string })[],
-  current: Table | undefined,
+  catalog: Catalog,
+  initial: Relation | undefined,
   label: (t: Table) => string,
   extras: HTMLElement[],
-  change: (table: Table & { view: boolean }) => void,
+  change: (table: Relation) => void,
   create?: HTMLButtonElement,
 ) {
   const {
@@ -21,11 +27,19 @@ export function navigation(
     i18n: { count, locale },
   } = ctx
   const l = labels(config, sqlLabels)
+  const { tables } = catalog
+  // May be listed later than it opens.
+  let current: Relation | undefined
+  // The latest requested table, which may still be waiting for the list.
+  let request = 0
   const trail: string[] = JSON.parse(state.get('trail') ?? '[]')
   let index = Number(state.get('position') ?? -1)
   let active = ''
-  function record(name: string, pos?: number) {
+  function record(table: Relation, pos?: number) {
+    const name = label(table)
+    current = table
     active = name
+    rememberTable(state, table)
     if (pos !== undefined) index = pos
     if (trail[index] !== name) {
       trail.splice(index + 1, trail.length, name)
@@ -36,15 +50,29 @@ export function navigation(
     state.set('position', String(index))
     state.set('table', name)
   }
-  if (current) record(label(current))
-  function open(name: string, pos?: number) {
-    const table = tables.find((t) => label(t) === name)
-    if (!table) return
-    record(name, pos)
+  if (initial) record(initial)
+  function choose(table: Relation, pos?: number) {
+    request++
+    record(table, pos)
     for (const entry of list.querySelectorAll('button[data-table]')) {
-      entry.classList.toggle('active', entry.getAttribute('data-table') === name)
+      entry.classList.toggle('active', entry.getAttribute('data-table') === active)
     }
     updateHeader()
+  }
+  function open(name: string, pos?: number) {
+    const table = tables.find((t) => label(t) === name) ?? (name === active ? current : undefined)
+    if (!table) {
+      const token = ++request
+      if (!catalog.complete)
+        void catalog.whole().then(
+          () => {
+            if (token === request && !ctx.signal.aborted) open(name, pos)
+          },
+          () => {},
+        )
+      return
+    }
+    choose(table, pos)
     change(table)
   }
   const top = bar(
@@ -84,17 +112,17 @@ export function navigation(
     selection.hidden = !selected.size
     if (selected.size) {
       const { selectionBar } = await import('./selection')
-      selection.replaceChildren(selectionBar(ctx, selected, label, draw))
+      selection.replaceChildren(selectionBar(ctx, selected, label, () => draw()))
     }
   }
-  side.append(top, toolbar, selection, list)
-  function draw() {
+  side.append(top, toolbar, selection, ...listingNote(ctx, catalog), list)
+  function draw(keep: string[] = []) {
     const term = search.value.toLocaleLowerCase(locale)
     const type = Number(state.get('kind') ?? 0)
     filter.classList.toggle('active', !!type)
     const { scrollTop } = list
     list.replaceChildren()
-    const groups = new Map<string, typeof tables>()
+    const groups = new Map<string, Relation[]>()
     const flat = state.get('flat') === 'true'
     for (const table of tables) {
       if (
@@ -113,7 +141,7 @@ export function navigation(
         const objects = items.filter((t) => t.view === view)
         if (!objects.length) continue
         list.append(el('div', count(view ? 'viewsCount' : 'tables', objects.length), 'group'))
-        const row = (t: (typeof tables)[number]) => {
+        const row = (t: Relation) => {
           const name = label(t)
           const b = tool(
             'table',
@@ -143,11 +171,12 @@ export function navigation(
           }
           return b
         }
-        appendRows(list, objects, row, (t) => label(t) === active)
+        appendRows(list, objects, row, (t) => label(t) === active || keep.includes(label(t)))
       }
     }
     if (!term && !type) list.append(...extras)
-    if (!groups.size && tables.length) list.append(el('p', l.noMatches))
+    // An incomplete list cannot tell that nothing matches.
+    if (!groups.size && tables.length && catalog.complete) list.append(el('p', l.noMatches))
     list.scrollTop = scrollTop
   }
   search.oninput = () => {
@@ -155,6 +184,7 @@ export function navigation(
     draw()
   }
   draw()
+  catalog.follow(list, draw)
   list.querySelector('.active')?.scrollIntoView({ block: 'nearest' })
   const back = tool('left', l.back, () => open(trail[index - 1], index - 1))
   const forward = tool('right', l.forward, () => open(trail[index + 1], index + 1))
@@ -184,7 +214,7 @@ export function navigation(
   function updateHeader() {
     back.disabled = index <= 0
     forward.disabled = index >= trail.length - 1
-    title.textContent = tables.find((t) => label(t) === active)?.name ?? ''
+    title.textContent = current?.name ?? ''
     title.title = active
     for (const control of head.querySelectorAll('button')) {
       if (control !== back && control !== forward && control !== history) control.disabled = true
@@ -199,5 +229,5 @@ export function navigation(
     actions.replaceChildren()
     return actions
   }
-  return { head, header, open }
+  return { head, header, open, choose }
 }

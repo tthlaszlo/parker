@@ -60,29 +60,38 @@ export function dialect(c: Config) {
       p.style === 'named' ? Object.fromEntries(values.map((v, i) => ['p' + (i + 1), v])) : values
     return { sql, params }
   }
+  const listed = pg
+    ? "table_schema NOT IN ('pg_catalog','information_schema') AND table_schema NOT LIKE 'pg_toast%'"
+    : 'table_schema = DATABASE()'
+  const order = ' ORDER BY table_schema, table_name LIMIT '
   const tables = (
     offset: number,
     size = 250,
     projection: ReturnType<typeof diskProjection> | '' = '',
-  ) => ({
-    sql:
+    only?: Table,
+  ) => {
+    const sql =
       'SELECT table_schema AS ns, table_name AS entity, table_type AS kind' +
       projection +
       ' FROM information_schema.tables WHERE ' +
-      (pg
-        ? "table_schema NOT IN ('pg_catalog','information_schema') AND table_schema NOT LIKE 'pg_toast%'"
-        : 'table_schema = DATABASE()') +
-      ' ORDER BY table_schema, table_name LIMIT ' +
-      size +
-      ' OFFSET ' +
-      offset,
-  })
-  const columns = (t: Table, offset = 0) =>
+      listed
+    const page = order + size + ' OFFSET ' + offset
+    return only
+      ? build(
+          (b) =>
+            sql + ' AND table_schema=' + b(only.schema) + ' AND table_name=' + b(only.name) + page,
+        )
+      : { sql: sql + page }
+  }
+  // Without a table, reads the columns of the first one the catalog lists and names it.
+  const first = (field: string) =>
+    `(SELECT ${field} FROM information_schema.tables WHERE ${listed}${order}1)`
+  const columns = (t?: Table, offset = 0) =>
     build((b) => {
       // MariaDB opens every table unless each metadata source names the table with constants.
       const owned = (alias: string) =>
-        `${alias}.table_schema=${b(t.schema)} AND ${alias}.table_name=${b(t.name)}`
-      return `SELECT c.column_name AS field, c.data_type AS dtype, c.is_nullable AS nullable, c.column_default AS default_value, CASE WHEN EXISTS (SELECT 1 FROM information_schema.${pg ? `table_constraints tc JOIN information_schema.key_column_usage k ON tc.constraint_schema=k.constraint_schema AND tc.constraint_name=k.constraint_name AND tc.table_name=k.table_name AND tc.table_schema=k.table_schema WHERE tc.constraint_type='PRIMARY KEY' AND tc.table_schema=c.table_schema AND tc.table_name=c.table_name` : `key_column_usage k WHERE ${owned('k')} AND k.constraint_name='PRIMARY'`} AND k.column_name=c.column_name) THEN 1 ELSE 0 END AS pk, ${editorColumns(pg, owned)} FROM information_schema.columns c WHERE ${owned('c')} ORDER BY c.ordinal_position LIMIT ${limit(c.batchSizes?.columns, 250)} OFFSET ${offset}`
+        `${alias}.table_schema=${t ? b(t.schema) : first('table_schema')} AND ${alias}.table_name=${t ? b(t.name) : first('table_name')}`
+      return `SELECT c.column_name AS field, c.data_type AS dtype, c.is_nullable AS nullable, c.column_default AS default_value, CASE WHEN EXISTS (SELECT 1 FROM information_schema.${pg ? `table_constraints tc JOIN information_schema.key_column_usage k ON tc.constraint_schema=k.constraint_schema AND tc.constraint_name=k.constraint_name AND tc.table_name=k.table_name AND tc.table_schema=k.table_schema WHERE tc.constraint_type='PRIMARY KEY' AND tc.table_schema=c.table_schema AND tc.table_name=c.table_name` : `key_column_usage k WHERE ${owned('k')} AND k.constraint_name='PRIMARY'`} AND k.column_name=c.column_name) THEN 1 ELSE 0 END AS pk, ${editorColumns(pg, owned)}${t ? '' : ', c.table_schema AS owner_schema, c.table_name AS owner_name'} FROM information_schema.columns c WHERE ${owned('c')} ORDER BY c.ordinal_position LIMIT ${limit(c.batchSizes?.columns, 250)} OFFSET ${offset}`
     })
   function referenceLabel(ref: Reference) {
     return build(

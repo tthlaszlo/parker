@@ -166,6 +166,53 @@ export const LargeCatalogStructure: Story = {
   play: Structure.play,
 }
 
+export const ListingTables: Story = {
+  args: { narrow: true },
+  render({ dialect, mode, narrow }) {
+    const studio = document.createElement('parker-studio')
+    studio.style.height = 'calc(100vh - 2rem)'
+    if (narrow) studio.style.maxWidth = '375px'
+    const host = sample()
+    studio.config = {
+      dialect,
+      databaseId: 'listing',
+      theme: { mode },
+      batchSizes: { tables: 2 },
+      // The first page answers, the rest of the catalog keeps loading.
+      queryFn: async (sql, params) => {
+        if (!sql.includes('information_schema.tables') || sql.includes('AS owner_name'))
+          return host.queryFn(sql, params)
+        if (!sql.endsWith('OFFSET 0')) return new Promise(() => {})
+        return ['projects', 'teams'].map((entity) => ({
+          ns: 'public',
+          entity,
+          kind: 'BASE TABLE',
+        }))
+      },
+    }
+    return studio
+  },
+}
+export const ListingFailed: Story = {
+  ...ListingTables,
+  args: { narrow: true, mode: 'dark' },
+  render(args, context) {
+    const studio = ListingTables.render?.(args, context) as HTMLElementTagNameMap['parker-studio']
+    const config = studio.config
+    const query = config?.queryFn
+    if (!config || !query) throw Error('Missing fixture')
+    studio.config = {
+      ...config,
+      queryFn: async (sql, params, options) => {
+        if (sql.includes('information_schema.tables') && sql.endsWith('OFFSET 2'))
+          throw Error('Request failed')
+        return query(sql, params, options)
+      },
+    }
+    return studio
+  },
+}
+
 export const ForeignKey: Story = {
   args: { extended: true, readOnly: true },
   async play({ canvasElement }) {

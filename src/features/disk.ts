@@ -6,24 +6,31 @@ import type { Statement } from '../types'
 export async function sizedCatalog(
   ctx: Context,
   db: ReturnType<typeof dialect>,
-  load: (make: (offset: number, size: number) => Statement) => Promise<unknown[][]>,
+  load: (
+    make: (offset: number, size: number) => Statement,
+    paged: (rows: () => unknown[][]) => void,
+  ) => Promise<unknown[][]>,
+  paged: (rows: () => unknown[][]) => void,
 ) {
   ctx.signal.throwIfAborted()
   const projection = diskProjection(ctx.config.dialect)
+  const sized = (rows: unknown[][]) =>
+    rows.map(([schema, name, kind, bytes]) => [
+      schema,
+      name,
+      kind,
+      kind === 'BASE TABLE' ? diskSize(bytes, ctx.i18n.locale) : undefined,
+    ])
+  const page = (rows: () => unknown[][]) => paged(() => sized(rows()))
   let rows: unknown[][]
   try {
-    rows = await load((offset, size) => db.tables(offset, size, projection))
+    rows = await load((offset, size) => db.tables(offset, size, projection), page)
   } catch (error) {
     if (ctx.signal.aborted) throw error
     // Restricted hosts may allow the plain catalog only.
-    rows = await load(db.tables)
+    rows = await load(db.tables, page)
   }
-  return rows.map(([schema, name, kind, bytes]) => [
-    schema,
-    name,
-    kind,
-    kind === 'BASE TABLE' ? diskSize(bytes, ctx.i18n.locale) : undefined,
-  ])
+  return sized(rows)
 }
 
 export function diskSize(raw: unknown, locale: string) {

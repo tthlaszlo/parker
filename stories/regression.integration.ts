@@ -74,6 +74,23 @@ for (const state of ['tables', 'read-only', 'narrow-dark', 'keys']) {
   })
 }
 
+for (const state of ['listing-tables', 'listing-failed']) {
+  test(`studio / ${state}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=parker-studio--${state}&viewMode=story`)
+    const studio = page.locator('parker-studio')
+    const note = studio.locator('.listing')
+    await expect(studio.getByText('Field Notes 1', { exact: true })).toBeVisible()
+    await expect(note).toHaveRole('status')
+    await expect(note).toContainText(
+      state === 'listing-tables' ? 'Loading the rest of the tables' : 'table list is incomplete',
+    )
+    await expect(note.getByRole('button', { name: 'Retry table list' })).toHaveCount(
+      state === 'listing-tables' ? 0 : 1,
+    )
+    expect(await note.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
+  })
+}
+
 test('studio / expired key keeps the string draft', async ({ page }) => {
   await page.goto('/iframe.html?id=parker-studio--expired-key&viewMode=story')
   const dialog = page.getByRole('dialog', { name: 'Edit string' })
