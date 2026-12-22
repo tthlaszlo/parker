@@ -35,9 +35,27 @@ export async function mount(ctx: Context) {
       folders.add(k.slice(0, pos + separator.length))
       return false
     })
+    const nav = [...folders].reverse().map((folder) =>
+      button(
+        '▸ ' + folder,
+        () => {
+          prefix = folder
+          draw()
+        },
+        '',
+        format(l.openPrefix, { prefix: folder }),
+      ),
+    )
+    if (prefix)
+      nav.unshift(
+        button(l.allKeys, () => {
+          prefix = ''
+          draw()
+        }),
+      )
     explorer(
       ctx,
-      count('keys', leaves.length),
+      count('keys', here.length),
       l.searchKeys,
       leaves,
       state.get('key') ?? '',
@@ -45,27 +63,8 @@ export async function mount(ctx: Context) {
         state.set('key', name)
         run(() => open(name))
       },
+      nav,
     )
-    const list = side.querySelector('.list')
-    for (const folder of folders)
-      list?.prepend(
-        button(
-          '▸ ' + folder,
-          () => {
-            prefix = folder
-            draw()
-          },
-          '',
-          format(l.openPrefix, { prefix: folder }),
-        ),
-      )
-    if (prefix)
-      list?.prepend(
-        button(l.allKeys, () => {
-          prefix = ''
-          draw()
-        }),
-      )
     side.prepend(
       bar(
         pattern,
