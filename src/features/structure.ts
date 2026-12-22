@@ -26,7 +26,6 @@ export async function inspect(
 ) {
   const db = dialect(ctx.config)
   const pg = ctx.config.dialect === 'postgresql'
-  const maria = ctx.config.dialect === 'mariadb'
   const l = labels(ctx.config, { ...sqlLabels, ...structureLabels })
   const batches = ctx.config.batchSizes
   const { number } = ctx.i18n
@@ -122,13 +121,19 @@ export async function inspect(
     const note = el('p', l.currentDatabaseOnly + ' ')
     note.append(
       button(l.searchOtherDatabases, () => {
-        note.replaceWith(placeholder())
-        ctx.run(async () => {
-          await load('referencedBy', section, own)
-        })
+        search(note, section, own)
       }),
     )
     return note
+  }
+  function search(note: HTMLElement, section: HTMLElement, own?: unknown[][]) {
+    // The button disappears, so keyboard focus moves to its section.
+    section.tabIndex = -1
+    section.focus({ preventScroll: true })
+    note.replaceWith(placeholder())
+    ctx.run(async () => {
+      await load('referencedBy', section, own)
+    })
   }
   // `own` holds the references already listed when MariaDB adds those from other databases.
   async function load(key: Section, section: HTMLElement, own?: unknown[][]) {
@@ -158,7 +163,9 @@ export async function inspect(
       if (key === 'columns') return showColumns(rows)
       const heading = bar(el('strong', l[key]))
       if (key !== 'rowSecurity') heading.append(el('span', number(rows.length)))
+      const focused = section.matches(':focus-within')
       section.replaceChildren(heading, ...rows.map((row) => entry(key, row)))
+      if (focused) section.focus({ preventScroll: true })
       if (!rows.length)
         section.append(
           el(
@@ -166,7 +173,8 @@ export async function inspect(
             key === 'policies' ? l.noPolicies : key === 'rowSecurity' ? l.unavailable : l.noEntries,
           ),
         )
-      if (maria && key === 'referencedBy' && !own) section.append(otherDatabases(section, rows))
+      if (ctx.config.dialect === 'mariadb' && key === 'referencedBy' && !own)
+        section.append(otherDatabases(section, rows))
       return rows
     } catch (error) {
       if (!ctx.main.contains(content) || ctx.signal.aborted) return
@@ -221,10 +229,7 @@ export async function inspect(
     const note = el('p', l.slowReferences + ' ')
     note.append(
       button(l.findReferences, () => {
-        note.replaceWith(placeholder())
-        ctx.run(async () => {
-          await load('referencedBy', references)
-        })
+        search(note, references)
       }),
     )
     references.lastElementChild?.replaceWith(note)
