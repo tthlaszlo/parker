@@ -6,6 +6,7 @@ import { dialect, limit, type Table } from '../dialects/sql'
 import { catalogSection, preview, type Section } from '../dialects/structure'
 import { labels } from '../messages'
 import { sqlLabels } from '../messages/sql'
+import { structureLabels } from '../messages/structure'
 import type { Statement } from '../types'
 
 export async function inspect(
@@ -26,7 +27,7 @@ export async function inspect(
   const db = dialect(ctx.config)
   const pg = ctx.config.dialect === 'postgresql'
   const maria = ctx.config.dialect === 'mariadb'
-  const l = labels(ctx.config, sqlLabels)
+  const l = labels(ctx.config, { ...sqlLabels, ...structureLabels })
   const batches = ctx.config.batchSizes
   const { number } = ctx.i18n
   function report(error: unknown) {
