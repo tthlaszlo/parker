@@ -22,7 +22,10 @@ describe('SQL', () => {
       const target = { schema: 'work', name: 'odd`name' }
       expect(showCreate(db, target).sql).toBe('SHOW CREATE TABLE `work`.`odd``name`')
       const query = mysqlQuery(db, target, 'referencedBy', 1, 3, engine === 'mariadb')
-      expect(query.params).toEqual(['work', 'odd`name'])
+      // MariaDB also names the referencing schema, in both of its sources.
+      expect(query.params).toEqual(
+        engine === 'mariadb' ? ['work', 'work', 'work', 'odd`name'] : ['work', 'odd`name'],
+      )
       expect(query.sql).not.toContain(target.name)
       expect(query.sql).toContain('LIMIT 1 OFFSET 3')
       expect(
@@ -32,6 +35,24 @@ describe('SQL', () => {
         ]),
       ).toEqual([['ix', '(`a``b`(10) DESC, `second`) USING BTREE', 'INDEX']])
     })
+
+  it('separates MariaDB references from other databases and numbers parameters in order', () => {
+    const db = dialect({ dialect: 'mariadb', parameters: { style: 'numbered' } })
+    const read = (others: boolean) => mysqlQuery(db, t, 'referencedBy', 2, 0, true, others)
+    const own = read(false)
+    expect(own.sql).toContain('WHERE constraint_schema=$1)')
+    expect(own.sql).toContain(
+      'WHERE k.table_schema=$2 AND k.referenced_table_schema=$3 AND k.referenced_table_name=$4',
+    )
+    expect(own.params).toEqual(['public', 'public', 'public', 'items'])
+    const others = read(true)
+    expect(others.sql).toContain(
+      'WHERE k.table_schema<>$1 AND k.referenced_table_schema=$2 AND k.referenced_table_name=$3',
+    )
+    expect(others.params).toEqual(['public', 'public', 'items'])
+    const mysql = mysqlQuery(db, t, 'referencedBy', 2, 0, false)
+    expect(mysql.sql).toContain('WHERE k.referenced_table_schema=$1')
+  })
 
   it('binds catalog filters and preserves quoted definitions in the PostgreSQL preview', () => {
     const db = dialect({ dialect: 'postgresql', parameters: { style: 'named' } })

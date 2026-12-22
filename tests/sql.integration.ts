@@ -66,7 +66,10 @@ async function connect(
 
 async function database(
   engine: Engine,
-  run: (query: Awaited<ReturnType<typeof connect>>['query']) => Promise<void>,
+  run: (
+    query: Awaited<ReturnType<typeof connect>>['query'],
+    root: (sql: string) => void,
+  ) => Promise<void>,
 ) {
   const postgres = engine === 'postgresql',
     password = randomUUID(),
@@ -77,7 +80,7 @@ async function database(
         'MYSQL_DATABASE=fixture',
         'MYSQL_USER=fixture',
         'MYSQL_PASSWORD=' + password,
-        'MYSQL_RANDOM_ROOT_PASSWORD=yes',
+        'MYSQL_ROOT_PASSWORD=' + password,
       ]
   const id = docker(
     'run',
@@ -113,7 +116,9 @@ async function database(
         continue
       }
       try {
-        await run(client.query)
+        await run(client.query, (sql) => {
+          docker('exec', '-e', 'MYSQL_PWD=' + password, id, 'mariadb', '-uroot', '-e', sql)
+        })
       } finally {
         await client.close()
       }
@@ -128,7 +133,7 @@ async function database(
 for (const engine of Object.keys(images) as Engine[]) {
   test(engine, async ({ page }) => {
     test.setTimeout(180000)
-    await database(engine, async (query) => {
+    await database(engine, async (query, root) => {
       for (const sql of [
         'CREATE TABLE entries (group_id INTEGER, item INTEGER, note VARCHAR(64), amount DECIMAL(30,4), PRIMARY KEY(group_id,item))',
         'CREATE INDEX note_idx ON entries(note)',
@@ -155,6 +160,14 @@ for (const engine of Object.keys(images) as Engine[]) {
           expect(plan).toContain('Scanned 0 databases')
           expect(plan).not.toContain('Scanned all databases')
         }
+        // A reference from another database, which only the on-demand search reads.
+        root(`CREATE DATABASE archive;
+          CREATE TABLE archive.history (g INTEGER, i INTEGER, CONSTRAINT history_entry
+            FOREIGN KEY (g,i) REFERENCES fixture.entries(group_id,item) ON DELETE CASCADE);
+          GRANT SELECT, REFERENCES ON archive.* TO 'fixture'@'%'`)
+        const own = catalogSection(db, engine, target, 'referencedBy', 250).statement(0)
+        const plan = await query({ sql: `EXPLAIN ${own.sql}`, params: own.params })
+        expect(JSON.stringify(plan.rows)).not.toContain('Scanned all databases')
       }
       let rolledBack = false
       await page.route('**/sql-test', async (route) => {
@@ -212,6 +225,17 @@ for (const engine of Object.keys(images) as Engine[]) {
       await expect(section('Indexes')).toContainText('note_idx')
       await expect(section('Constraints')).toContainText(/PRIMARY KEY .*group_id.*, .*item/)
       await expect(section('Referenced by')).toContainText(/FOREIGN KEY .+g.*, .*i.*REFERENCES/)
+      if (engine === 'mariadb') {
+        const references = section('Referenced by')
+        const entries = references.locator('.catalog-entry')
+        await expect(entries).toContainText(['fixture.links'])
+        await expect(references).toContainText('Only the current database was searched.')
+        await click('Search other databases')
+        await expect(entries).toContainText(['fixture.links', 'archive.history'])
+        await expect(entries).toHaveCount(2)
+        await expect(entries.last()).toContainText('ON DELETE CASCADE')
+        await expect(references).not.toContainText('current database')
+      }
       if (engine === 'postgresql') {
         await expect(page.locator('.structure pre')).toContainText('numeric(30,4)')
         await expect(page.getByText('RLS enabled')).toBeVisible()

@@ -30,9 +30,13 @@ export function mysqlQuery(
   size: number,
   offset: number,
   maria: boolean,
+  others = false,
 ) {
   return db.build((bind) => {
     const page = `LIMIT ${size} OFFSET ${offset}`
+    // MariaDB opens every table for a joined view. DISTINCT keeps each filtered view separate.
+    const view = (columns: string, name: string, filter: string) =>
+      `LEFT JOIN (SELECT DISTINCT constraint_name,${columns} FROM information_schema.${name} WHERE ${filter})`
     if (key === 'columns')
       return `SELECT column_name AS field, column_type AS dtype,
       CASE WHEN extra LIKE '%auto_increment%' THEN 'AUTO_INCREMENT'
@@ -46,21 +50,27 @@ export function mysqlQuery(
       index_type AS method,column_name AS part,sub_part AS prefix_length,collation AS direction,
       ${maria ? 'NULL' : 's.expression'} AS expr FROM information_schema.statistics s
       WHERE table_schema=${bind(t.schema)} AND table_name=${bind(t.name)} ORDER BY index_name,seq_in_index ${page}`
-    if (key === 'referencedBy')
+    if (key === 'referencedBy') {
+      // MariaDB opens every table of every database unless a constant names the referencing one.
+      const own = maria && !others
+      const rules = () =>
+        own
+          ? `${view('table_name,update_rule,delete_rule', 'referential_constraints', `constraint_schema=${bind(t.schema)}`)} r
+        ON r.table_name=k.table_name AND r.constraint_name=k.constraint_name`
+          : `LEFT JOIN information_schema.referential_constraints r ON r.constraint_schema=k.constraint_schema
+        AND r.table_name=k.table_name AND r.constraint_name=k.constraint_name`
+      const source = () => (maria ? `k.table_schema${own ? '=' : '<>'}${bind(t.schema)} AND ` : '')
       return `SELECT k.table_schema AS source_schema,k.table_name AS source_table,k.constraint_name AS cname,
       'FOREIGN KEY' AS kind,k.column_name AS part,k.referenced_table_schema AS target_schema,
       k.referenced_table_name AS target_table,k.referenced_column_name AS target_column,
       r.update_rule AS on_update,r.delete_rule AS on_delete,NULL AS clause
       FROM information_schema.key_column_usage k
-      LEFT JOIN information_schema.referential_constraints r ON r.constraint_schema=k.constraint_schema
-        AND r.table_name=k.table_name AND r.constraint_name=k.constraint_name
-      WHERE k.referenced_table_schema=${bind(t.schema)} AND k.referenced_table_name=${bind(t.name)}
+      ${rules()}
+      WHERE ${source()}k.referenced_table_schema=${bind(t.schema)} AND k.referenced_table_name=${bind(t.name)}
       ORDER BY k.table_schema,k.table_name,k.constraint_name,k.ordinal_position ${page}`
+    }
     const owned = (owner = 'constraint') =>
       `${owner}_schema=${bind(t.schema)} AND table_name=${bind(t.name)}`
-    // MariaDB opens every table for a joined view. DISTINCT keeps each filtered view separate.
-    const view = (columns: string, name: string, filter: string) =>
-      `LEFT JOIN (SELECT DISTINCT constraint_name,${columns} FROM information_schema.${name} WHERE ${filter})`
     return `SELECT tc.table_schema AS source_schema,tc.table_name AS source_table,tc.constraint_name AS cname,
       tc.constraint_type AS kind,k.column_name AS part,k.referenced_table_schema AS target_schema,
       k.referenced_table_name AS target_table,k.referenced_column_name AS target_column,

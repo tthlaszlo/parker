@@ -25,6 +25,7 @@ export async function inspect(
 ) {
   const db = dialect(ctx.config)
   const pg = ctx.config.dialect === 'postgresql'
+  const maria = ctx.config.dialect === 'mariadb'
   const l = labels(ctx.config, sqlLabels)
   const batches = ctx.config.batchSizes
   const { number } = ctx.i18n
@@ -115,12 +116,33 @@ export async function inspect(
     columnsCard.lastElementChild?.replaceWith(wrap)
     return columns.every((row) => details.has(row[0])) ? columns : undefined
   }
-  async function load(key: Section, section: HTMLElement) {
+  // MariaDB searches other databases only on request, because that opens every table on the server.
+  function otherDatabases(section: HTMLElement, own: unknown[][]) {
+    const note = el('p', l.currentDatabaseOnly + ' ')
+    note.append(
+      button(l.searchOtherDatabases, () => {
+        note.replaceWith(placeholder())
+        ctx.run(async () => {
+          await load('referencedBy', section, own)
+        })
+      }),
+    )
+    return note
+  }
+  // `own` holds the references already listed when MariaDB adds those from other databases.
+  async function load(key: Section, section: HTMLElement, own?: unknown[][]) {
     const size = limit(
       key === 'indexes' ? batches?.indexes : key === 'columns' ? batches?.columns : batches?.fks,
       250,
     )
-    const { fields, statement, format } = catalogSection(db, ctx.config.dialect, t, key, size)
+    const { fields, statement, format } = catalogSection(
+      db,
+      ctx.config.dialect,
+      t,
+      key,
+      size,
+      !!own,
+    )
     const raw: unknown[][] = []
     try {
       while (ctx.main.contains(content)) {
@@ -131,7 +153,7 @@ export async function inspect(
         if (page.rows.length < size) break
       }
       if (!ctx.main.contains(content)) return
-      const rows = format(raw)
+      const rows = own ? [...own, ...format(raw)] : format(raw)
       if (key === 'columns') return showColumns(rows)
       const heading = bar(el('strong', l[key]))
       if (key !== 'rowSecurity') heading.append(el('span', number(rows.length)))
@@ -143,11 +165,17 @@ export async function inspect(
             key === 'policies' ? l.noPolicies : key === 'rowSecurity' ? l.unavailable : l.noEntries,
           ),
         )
+      if (maria && key === 'referencedBy' && !own) section.append(otherDatabases(section, rows))
       return rows
     } catch (error) {
       if (!ctx.main.contains(content) || ctx.signal.aborted) return
       if (key === 'columns') showColumns([])
-      else section.lastElementChild?.replaceWith(el('p', l.unavailable))
+      else {
+        const failed = el('div')
+        failed.append(el('p', l.unavailable))
+        if (own) failed.append(otherDatabases(section, own))
+        section.lastElementChild?.replaceWith(failed)
+      }
       report(error)
     }
   }
@@ -162,13 +190,32 @@ export async function inspect(
   const security = pg && card(l.rowSecurity)
   const policies = pg && card(l.policies)
   const ddl = card(l.ddlPreview, 6, 1, 20)
-  // MySQL-family metadata is complete unless a column is generated.
+  function showDefinition(text: unknown) {
+    if (ctx.main.contains(content))
+      ddl.lastElementChild?.replaceWith(
+        typeof text === 'string' ? el('pre', text) : el('p', l.unavailable),
+      )
+  }
+  async function loadDefinition() {
+    let text: unknown
+    try {
+      const result = await query(showCreate(db, t), ['Table', 'Create Table'])
+      const index = result.columns.findIndex((name) => name.toLowerCase() === 'create table')
+      text = result.rows[0]?.[index < 0 ? 1 : index]
+    } catch (error) {
+      if (ctx.main.contains(content) && !ctx.signal.aborted) report(error)
+    }
+    showDefinition(text)
+  }
+  // Every read is independent, so all are sent at once (six at most) and each fills its own section.
+  // MySQL-family column metadata is complete unless a column is generated.
   const columns =
     pg || meta.some((row) => fieldFromColumn(row).automatic)
-      ? await load('columns', columnsCard)
+      ? load('columns', columnsCard)
       : undefined
-  const constraints = await load('constraints', constraintsCard)
-  const indexes = await load('indexes', indexesCard)
+  const constraints = load('constraints', constraintsCard)
+  const indexes = load('indexes', indexesCard)
+  let incoming: Promise<unknown> | undefined
   if (deferReferences) {
     const note = el('p', l.slowReferences + ' ')
     note.append(
@@ -180,24 +227,18 @@ export async function inspect(
       }),
     )
     references.lastElementChild?.replaceWith(note)
-  } else await load('referencedBy', references)
-  if (!ctx.main.contains(content)) return
-  let text: unknown
-  if (security && policies) {
-    await load('rowSecurity', security)
-    await load('policies', policies)
-    if (columns && constraints && indexes) text = preview(db, t, columns, constraints, indexes)
-  } else {
-    try {
-      const result = await query(showCreate(db, t), ['Table', 'Create Table'])
-      const index = result.columns.findIndex((name) => name.toLowerCase() === 'create table')
-      text = result.rows[0]?.[index < 0 ? 1 : index]
-    } catch (error) {
-      if (ctx.main.contains(content) && !ctx.signal.aborted) report(error)
-    }
-  }
-  if (ctx.main.contains(content))
-    ddl.lastElementChild?.replaceWith(
-      typeof text === 'string' ? el('pre', text) : el('p', l.unavailable),
-    )
+  } else incoming = load('referencedBy', references)
+  await Promise.all([
+    incoming,
+    security && load('rowSecurity', security),
+    policies && load('policies', policies),
+    // The PostgreSQL preview is assembled from three sections instead of a separate read.
+    pg
+      ? Promise.all([columns, constraints, indexes]).then(([fields, keys, secondary]) =>
+          showDefinition(
+            fields && keys && secondary ? preview(db, t, fields, keys, secondary) : undefined,
+          ),
+        )
+      : Promise.all([columns, constraints, indexes, loadDefinition()]),
+  ])
 }

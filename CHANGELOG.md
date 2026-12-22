@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Loaded **Structure** sections in parallel, so it takes about as long as the slowest read. On MariaDB, **Referenced by** now searches the current database and offers **Search other databases** for the rest.
 - Showed known columns at once and skeletons for the other sections while **Structure** loads, and kept column names on one line.
 - Kept scrolling smooth in long table lists by holding only nearby rows in the document.
 - Fixed opening tables and **Structure** on MariaDB servers with very large catalogs, where column and constraint reads scanned every table. Incoming references load on request above 1,000 tables.

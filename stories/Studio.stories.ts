@@ -119,7 +119,7 @@ export const StructureLoading: Story = {
       // Grid reads answer, while the Structure sections keep waiting.
       queryFn: async (sql, params) =>
         !sql.includes('AS reference_info') &&
-        /pg_class|pg_policies|AS generation|AS source_table|AS iname/.test(sql)
+        /pg_class|pg_policies|AS generation|AS source_table|AS iname|^SHOW CREATE/.test(sql)
           ? new Promise(() => {})
           : host.queryFn(sql, params),
     }

@@ -239,10 +239,18 @@ for (const state of ['structure', 'mysql-structure', 'mariadb-structure']) {
     }
     await studio.locator('[data-table]').filter({ hasText: 'teams' }).click()
     await studio.getByRole('button', { name: 'Structure', exact: true }).click()
-    await studio
-      .getByRole('region', { name: 'Referenced by' })
-      .getByRole('button', { name: 'public.projects' })
-      .click()
+    const references = studio.getByRole('region', { name: 'Referenced by' })
+    if (state === 'mariadb-structure') {
+      await expect(references).toContainText('Only the current database was searched.')
+      expect(await references.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
+      await references.getByRole('button', { name: 'Search other databases' }).click()
+      await expect(references).toContainText('archive.projects')
+      await expect(references).not.toContainText('current database')
+    } else {
+      await expect(references.getByRole('button', { name: 'public.projects' })).toBeVisible()
+      await expect(references).not.toContainText('current database')
+    }
+    await references.getByRole('button', { name: 'public.projects' }).click()
     await expect(studio.getByText('Field Notes 1', { exact: true })).toBeVisible()
   })
 }
