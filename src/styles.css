@@ -1380,5 +1380,6 @@ dialog.draft::backdrop {
   gap: 4px;
 }
 .list .relation button {
+  flex: 1;
   min-width: 0;
 }
