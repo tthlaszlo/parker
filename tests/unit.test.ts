@@ -22,7 +22,10 @@ describe('SQL', () => {
       const target = { schema: 'work', name: 'odd`name' }
       expect(showCreate(db, target).sql).toBe('SHOW CREATE TABLE `work`.`odd``name`')
       const query = mysqlQuery(db, target, 'referencedBy', 1, 3, engine === 'mariadb')
-      expect(query.params).toEqual(['work', 'odd`name'])
+      // MariaDB also names the referencing schema, after the table both engines bind first.
+      expect(query.params).toEqual(
+        engine === 'mariadb' ? ['work', 'odd`name', 'work', 'work'] : ['work', 'odd`name'],
+      )
       expect(query.sql).not.toContain(target.name)
       expect(query.sql).toContain('LIMIT 1 OFFSET 3')
       expect(
@@ -32,6 +35,29 @@ describe('SQL', () => {
         ]),
       ).toEqual([['ix', '(`a``b`(10) DESC, `second`) USING BTREE', 'INDEX']])
     })
+
+  it('separates MariaDB references from other databases and numbers parameters in order', () => {
+    const db = dialect({ dialect: 'mariadb', parameters: { style: 'numbered' } })
+    const read = (others: boolean) => mysqlQuery(db, t, 'referencedBy', 2, 0, true, others)
+    const target = 'WHERE k.referenced_table_schema=$1 AND k.referenced_table_name=$2'
+    const own = read(false)
+    expect(own.sql).toContain(target + ' AND k.table_schema=$3)')
+    expect(own.sql).toContain('WHERE constraint_schema=$4)')
+    expect(own.params).toEqual(['public', 'items', 'public', 'public'])
+    const others = read(true)
+    expect(others.sql).toContain(target + ' AND BINARY k.table_schema<>$3)')
+    expect(others.sql).toContain('WHERE BINARY constraint_schema<>$4)')
+    expect(others.params).toEqual(own.params)
+    const named = dialect({ dialect: 'mariadb', parameters: { style: 'named' } })
+    expect(mysqlQuery(named, t, 'referencedBy', 2, 0, true).params).toEqual({
+      p1: 'public',
+      p2: 'items',
+      p3: 'public',
+      p4: 'public',
+    })
+    const mysql = mysqlQuery(db, t, 'referencedBy', 2, 0, false)
+    expect(mysql.sql).toContain('WHERE k.referenced_table_schema=$1')
+  })
 
   it('binds catalog filters and preserves quoted definitions in the PostgreSQL preview', () => {
     const db = dialect({ dialect: 'postgresql', parameters: { style: 'named' } })

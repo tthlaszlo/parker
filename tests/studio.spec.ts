@@ -452,6 +452,7 @@ test('grows catalog pages and searches references on request in large MariaDB ca
   await expect(references).toContainText('FOREIGN KEY (`owner`)')
   await expect(references.getByRole('button', { name: 'Find references' })).toHaveCount(0)
   expect(await take()).toEqual(['references'])
+  await expect(references.getByRole('button', { name: 'Search other databases' })).toBeVisible()
 })
 
 test('keeps only nearby rows of a long table list in the document', async ({ page }) => {
