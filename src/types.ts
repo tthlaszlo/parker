@@ -47,7 +47,15 @@ export interface Config {
   parameters?: ParametersConfig
   features?: Partial<
     Record<
-      'readOnly' | 'schemaReadOnly' | 'console' | 'schemaEditor' | 'export' | 'import' | 'snippets',
+      | 'readOnly'
+      | 'schemaReadOnly'
+      | 'console'
+      | 'schemaEditor'
+      | 'export'
+      | 'import'
+      | 'snippets'
+      // On unless false: reads the columns of visible tables ahead of opening them.
+      | 'columnPreload',
       boolean
     >
   >

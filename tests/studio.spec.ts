@@ -357,6 +357,7 @@ test('reuses columns of opened tables until the schema may have changed', async 
       config: {
         dialect: 'postgresql',
         databaseId: 'column-cache',
+        features: { columnPreload: false },
         queryFn: async (sql: string, params: unknown) => {
           if (sql.includes('information_schema.tables'))
             return names.map((name) => ['public', name, 'BASE TABLE'])

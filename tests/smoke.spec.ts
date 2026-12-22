@@ -211,7 +211,7 @@ test('S11 read-only mode offers and sends no writes', async ({ page }) => {
     await expect(page.getByRole('table', { name: 'Columns' })).toBeVisible()
     await expect(page.locator('.structure pre')).toBeVisible()
     await expect(page.getByRole('button', { name: writes })).toHaveCount(0)
-    expect(host.statements.filter((sql) => !/^\s*SELECT\b/i.test(sql))).toEqual([])
+    expect(host.statements.filter((sql) => !/^\s*\(?SELECT\b/i.test(sql))).toEqual([])
   } finally {
     host.close()
   }
