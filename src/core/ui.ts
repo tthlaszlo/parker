@@ -1,6 +1,7 @@
 import type { Localization } from '../messages'
 import type { transport } from '../transport'
 import type { Config, Statement } from '../types'
+import type { Session } from './catalog'
 export type Action = () => void | Promise<void>
 export type Context = {
   config: Config
@@ -13,7 +14,7 @@ export type Context = {
   run: (action: Action) => void
   /** Reports a background failure without touching what the main view is loading. */
   fail: (reason: unknown) => void
-  state: Map<string, string>
+  state: Session
   console: (initial?: Statement) => void
   schemaSql?: (list: HTMLElement) => Promise<void>
   /** Undefined when the table list fails, which is reported on its own. */

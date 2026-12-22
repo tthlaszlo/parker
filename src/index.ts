@@ -1,4 +1,5 @@
 import { version } from '../package.json'
+import { Session } from './core/catalog'
 import { progress, shell } from './core/shell'
 import { type Action, button, type Context, el, loading } from './core/ui'
 import { localize } from './messages'
@@ -11,7 +12,7 @@ export class ParkerStudio extends HTMLElement {
   readonly packageVersion = version
   private settings?: Config
   private controller?: AbortController
-  private memory = new Map<string, string>()
+  private memory = new Session()
   private shadow = this.attachShadow({ mode: 'open' })
   set config(c: Config | undefined) {
     if (!c) {
@@ -26,8 +27,10 @@ export class ParkerStudio extends HTMLElement {
       this.settings?.databaseId !== c.databaseId ||
       this.settings?.dialect !== c.dialect ||
       this.settings?.endpoint !== c.endpoint
-    )
-      this.memory = new Map()
+    ) {
+      this.memory.forget()
+      this.memory = new Session()
+    }
     this.settings = c
     this.restart()
   }
@@ -41,6 +44,7 @@ export class ParkerStudio extends HTMLElement {
     if (!this.settings?.keepAlive || this.shadow.querySelector('[data-dirty], .inline-editor')) {
       this.controller?.abort()
       this.controller = undefined
+      this.memory.forget()
       this.shadow.replaceChildren()
     }
   }
@@ -55,7 +59,7 @@ export class ParkerStudio extends HTMLElement {
     this.connect(true)
   }
   private connect(invalidate: boolean, mode?: { initial?: Statement }) {
-    if (invalidate) this.memory.delete('catalog')
+    if (invalidate) this.memory.forget()
     this.controller?.abort()
     this.controller = undefined
     const config = this.settings

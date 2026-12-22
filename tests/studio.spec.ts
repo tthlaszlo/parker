@@ -396,7 +396,7 @@ test('reuses columns of opened tables until the schema may have changed', async 
   await expect(page.getByText('t000 row', { exact: true })).toBeVisible()
   expect(await take()).toEqual(['rows t000', 'columns t000', 'rows t000'])
 
-  // The console can alter tables, so returning from it reads the columns again.
+  // The failed read may also mean that the list is outdated.
   await page.getByRole('button', { name: 'SQL console', exact: true }).click()
   await page.getByRole('button', { name: 'Tables', exact: true }).click()
   await expect(page.getByText('t000 row', { exact: true })).toBeVisible()

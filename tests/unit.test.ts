@@ -1,7 +1,8 @@
 import { strFromU8, unzipSync } from 'fflate'
 import { describe, expect, it, vi } from 'vitest'
 import { arrayItems, prettyJson } from '../src/components/field-editor'
-import { cached, earlyColumns, openCatalog } from '../src/core/catalog'
+import { cached, earlyColumns, openCatalog, Session } from '../src/core/catalog'
+import { keepsSchema } from '../src/core/sql-text'
 import type { Context } from '../src/core/ui'
 import { diskProjection } from '../src/dialects/disk'
 import { arrayParameter, fieldFromColumn } from '../src/dialects/fields'
@@ -611,7 +612,7 @@ it('loads rows once and keeps the most recently used entries within the limit', 
 describe('catalog', () => {
   const row = (name: string) => ['main', name, 'BASE TABLE']
   /** Opens a MariaDB catalog in pages of two, answered by the given function. */
-  function open(answer: (offset: number, sql: string) => unknown, state = new Map()) {
+  function open(answer: (offset: number, sql: string) => unknown, state = new Session()) {
     const controller = new AbortController()
     const config = {
       dialect: 'mariadb' as const,
@@ -665,7 +666,7 @@ describe('catalog', () => {
     broken = false
     expect(await catalog.whole()).toBe(true)
     expect(catalog.status).toBe('complete')
-    expect(JSON.parse(state.get('catalog')).rows).toHaveLength(2)
+    expect(state.listing?.status).toBe('complete')
   })
 
   it('rejects the first page without a second report', async () => {
@@ -676,15 +677,77 @@ describe('catalog', () => {
     expect(fail).not.toHaveBeenCalled()
   })
 
-  it('stays silent and uncached after an abort', async () => {
+  it('stays silent and uncached once forgotten', async () => {
     const { catalog, fail, state, controller } = open((offset) =>
       offset ? new Promise((resolve) => setTimeout(resolve, 5, [])) : [row('a'), row('b')],
     )
     await catalog.ready
+    state.forget()
     controller.abort()
     expect(await catalog.whole()).toBe(false)
     expect(fail).not.toHaveBeenCalled()
-    expect(state.get('catalog')).toBe('')
+    expect(state.listing).toBeUndefined()
+  })
+
+  for (const [leave, requests] of [
+    ['keeps listing', [0, 2]],
+    ['stops listing once forgotten', [0, 2]],
+  ] as const)
+    it(`${leave} after the view is left`, async () => {
+      const offsets: number[] = []
+      let release = (_: unknown[][]) => {}
+      const rest = new Promise<unknown[][]>((resolve) => {
+        release = resolve
+      })
+      const answer = (offset: number) => {
+        offsets.push(offset)
+        return offset ? rest : [row('a'), row('b')]
+      }
+      const first = open(answer)
+      await first.catalog.ready
+      // A view that was left no longer waits for the list.
+      const waited = first.catalog.whole()
+      first.controller.abort()
+      if (leave !== 'keeps listing') first.state.forget()
+      const second = open(answer, first.state)
+      expect(second.catalog.fresh).toBe(leave !== 'keeps listing')
+      await second.catalog.ready
+      // A short page ends the list.
+      release([row('c')])
+      expect(await waited).toBe(false)
+      if (leave === 'keeps listing') {
+        expect(await second.catalog.whole()).toBe(true)
+        expect(second.catalog.tables).toBe(first.catalog.tables)
+        expect(offsets.slice(0, 2)).toEqual(requests)
+      } else {
+        expect(first.catalog.tables).toHaveLength(2)
+        expect(second.catalog.tables).not.toBe(first.catalog.tables)
+      }
+      expect(first.fail).not.toHaveBeenCalled()
+    })
+
+  it('starts again after a list that failed with no view to report it', async () => {
+    let broken = true
+    const answer = (offset: number) => {
+      if (broken) throw Error('Fixture failed')
+      return offset ? [] : [row('a')]
+    }
+    const first = open(answer)
+    first.controller.abort()
+    await expect(first.catalog.ready).rejects.toThrow()
+    broken = false
+    const second = open(answer, first.state)
+    await second.catalog.ready
+    expect(second.catalog.tables.map((table) => table.name)).toEqual(['a'])
+  })
+
+  it('releases the list and the columns when the session is cleared', async () => {
+    const { catalog, state } = open(() => [row('a')])
+    await catalog.ready
+    state.columns.set(catalog.tables[0], [['id']])
+    state.clear()
+    expect(state.listing).toBeUndefined()
+    expect(state.columns.size).toBe(0)
   })
 
   const names = 'field dtype nullable default_value pk native_type automatic enum_values'.split(' ')
@@ -753,5 +816,55 @@ describe('catalog', () => {
       // Statements without values are sent as they are.
       expect(db.columns().sql).toContain("'pg_toast%'")
       expect(Object.values(db.columns().params ?? {})).toEqual([])
+    })
+})
+
+describe('console text', () => {
+  for (const sql of [
+    'SELECT 1',
+    '  select * from users where id = 1 for update;',
+    '-- note\nSELECT 1',
+    '# note\n/* and\n another */ (SELECT 1) UNION (SELECT 2)',
+    'SHOW TABLES; DESCRIBE users; DESC users; EXPLAIN SELECT 1',
+    'VALUES (1); TABLE users;;',
+    'INSERT INTO users (name) VALUES (1)',
+    'update users set a = 1; DELETE FROM users',
+    'EXPLAIN DELETE FROM users',
+    '',
+  ])
+    it(`keeps the schema for ${JSON.stringify(sql)}`, () => {
+      expect(keepsSchema(sql)).toBe(true)
+    })
+
+  for (const sql of [
+    'CREATE TABLE t (id int)',
+    'alter table t add c int',
+    'DROP VIEW v',
+    'TRUNCATE t',
+    'RENAME TABLE a TO b',
+    'SELECT 1; DROP TABLE t',
+    "SELECT '--'; DROP TABLE t",
+    "SELECT ';'",
+    'SELECT $$;$$',
+    '-- a\nDROP TABLE t',
+    '/* SELECT */ DROP TABLE t',
+    '/* /* */ SELECT 1 */ DROP TABLE t',
+    '/* open',
+    '/*! CREATE TABLE t (id int) */',
+    'SELECT 1 /*M!100100 INTO t */',
+    'SELECT * INTO copy FROM t',
+    'EXPLAIN ANALYZE CREATE TABLE t AS SELECT 1',
+    'EXPLAIN (ANALYSE) SELECT 1',
+    'INSERT INTO t VALUES (1); CREATE TABLE u (id int)',
+    'WITH a AS (SELECT 1) SELECT * FROM a',
+    'CALL migrate()',
+    'DO $$ BEGIN END $$',
+    'SET search_path = other',
+    'USE other',
+    'updated',
+    'selection',
+  ])
+    it(`may change the schema with ${JSON.stringify(sql)}`, () => {
+      expect(keepsSchema(sql)).toBe(false)
     })
 })

@@ -1,5 +1,6 @@
 import { grid } from '../components/grid'
 import { icon, tool } from '../core/icons'
+import { keepsSchema } from '../core/sql-text'
 import { bar, button, type Context, dialog, el, input, loading, select } from '../core/ui'
 import { format, labels } from '../messages'
 import { consoleLabels } from '../messages/console'
@@ -73,6 +74,9 @@ export function openConsole(ctx: Context, initial?: Statement) {
         timer.remove()
       }
       ctx.signal.addEventListener('abort', stop)
+      // Forgotten when sent, and again when done: a list read meanwhile may be outdated.
+      const keeps = keepsSchema(sql)
+      if (!keeps) state.forget()
       let data: Awaited<ReturnType<typeof send>>
       try {
         data = await send(
@@ -80,6 +84,7 @@ export function openConsole(ctx: Context, initial?: Statement) {
         )
         ctx.signal.throwIfAborted()
       } finally {
+        if (!keeps) state.forget()
         stop()
         ctx.signal.removeEventListener('abort', stop)
       }

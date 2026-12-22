@@ -366,5 +366,5 @@ test('lists from the cache without an early read', async ({ page }) => {
   await page.getByRole('button', { name: 'SQL console', exact: true }).click()
   await page.getByRole('button', { name: 'Tables', exact: true }).click()
   await expect(cell(page, 'a0')).toBeVisible()
-  expect(await read(page, 'log')).toEqual(['columns a0', 'rows a0'])
+  expect(await read(page, 'log')).toEqual(['rows a0'])
 })

@@ -4,7 +4,7 @@ import type { dialect } from '../dialects/sql'
 import type { Statement } from '../types'
 
 export async function sizedCatalog(
-  ctx: Context,
+  ctx: Pick<Context, 'config' | 'i18n' | 'signal'>,
   db: ReturnType<typeof dialect>,
   load: (
     make: (offset: number, size: number) => Statement,
