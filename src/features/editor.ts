@@ -1,12 +1,53 @@
-import { autocompletion, completionKeymap } from '@codemirror/autocomplete'
+import { autocompletion, type CompletionSource, completionKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { MySQL, PostgreSQL, sql } from '@codemirror/lang-sql'
-import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import {
+  MySQL,
+  PostgreSQL,
+  type SQLDialect,
+  schemaCompletionSource,
+  sql,
+} from '@codemirror/lang-sql'
+import { defaultHighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language'
 import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers } from '@codemirror/view'
 import { button, type Context, el, select } from '../core/ui'
 import { labels } from '../messages'
 import { consoleLabels } from '../messages/console'
+
+// lang-sql builds its completion tree in quadratic time, which takes seconds with 100,000 names.
+const largeCatalog = 2000
+function completion(dialect: SQLDialect, stored = '{"names":[]}') {
+  const saved: { table?: string; columns?: string[]; names: string[] } = JSON.parse(stored)
+  const { table, columns = [] } = saved
+  // PostgreSQL schemas often repeat the same table names.
+  const names = [...new Set(saved.names)]
+  // lang-sql reads a plain dot as a separator between schema and table.
+  const entry = (name: string, fields: string[] = []) =>
+    [name.replaceAll('.', '\\.'), fields] as const
+  const schema = (list: string[]) =>
+    Object.fromEntries([
+      ...list.map((name) => entry(name)),
+      ...(table === undefined ? [] : [entry(table, columns)]),
+    ])
+  if (names.length <= largeCatalog) return sql({ dialect, schema: schema(names) })
+  // Large catalogs match names by prefix and hand lang-sql only the first 100 matches.
+  const folded = names.map((name) => name.toLowerCase())
+  const source: CompletionSource = (context) => {
+    const { state, pos } = context
+    // Quoted names may hold any character, so the syntax tree decides where the name starts.
+    const node = syntaxTree(state).resolveInner(pos, -1)
+    const typed = /Identifier|Keyword/.test(node.name)
+      ? state.sliceDoc(node.from, pos).replace(/^["`]/, '').toLowerCase()
+      : ''
+    const matches: string[] = []
+    for (let i = 0; i < names.length && matches.length < 100; i++)
+      if (folded[i].startsWith(typed)) matches.push(names[i])
+    const result = schemaCompletionSource({ dialect, schema: schema(matches) })(context)
+    // A full list may miss names, so the next keystroke has to search the catalog again.
+    return result && matches.length === 100 ? { ...result, validFor: undefined } : result
+  }
+  return [sql({ dialect }), dialect.language.data.of({ autocomplete: source })]
+}
 export function enhance(ctx: Context, textarea: HTMLTextAreaElement, tools: HTMLElement) {
   if (!textarea.isConnected) return
   const l = labels(ctx.config, consoleLabels)
@@ -23,10 +64,7 @@ export function enhance(ctx: Context, textarea: HTMLTextAreaElement, tools: HTML
       lineNumbers({ formatNumber: ctx.i18n.number }),
       keys.of([]),
       history(),
-      sql({
-        dialect: pg ? PostgreSQL : MySQL,
-        schema: JSON.parse(ctx.state.get('schema') ?? '{}'),
-      }),
+      completion(pg ? PostgreSQL : MySQL, ctx.state.get('schema')),
       syntaxHighlighting(defaultHighlightStyle),
       autocompletion(),
       keymap.of([...completionKeymap, ...defaultKeymap, ...historyKeymap]),

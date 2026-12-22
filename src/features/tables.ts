@@ -256,7 +256,7 @@ export async function mount(workspace: Context) {
     if (!fields.length) throw Error(l.noColumns)
     state.set(
       'schema',
-      JSON.stringify(Object.fromEntries(tables.map((a) => [a.name, a === t ? fields : []]))),
+      JSON.stringify({ table: t.name, columns: fields, names: tables.map((a) => a.name) }),
     )
     const editable = !flags?.readOnly && !t.view
     const pref = 'filters:' + label(t)
