@@ -1,6 +1,7 @@
 import { strFromU8, unzipSync } from 'fflate'
 import { describe, expect, it, vi } from 'vitest'
 import { arrayItems, prettyJson } from '../src/components/field-editor'
+import { cached } from '../src/core/catalog'
 import { diskProjection } from '../src/dialects/disk'
 import { arrayParameter, fieldFromColumn } from '../src/dialects/fields'
 import { mysqlDetails, mysqlQuery, showCreate } from '../src/dialects/mysql-structure'
@@ -556,4 +557,13 @@ it('includes index storage only in requested catalog pages', () => {
       engine === 'postgresql' ? 'pg_total_relation_size' : 'data_length + index_length',
     )
   }
+})
+
+it('loads rows once and keeps the most recently used entries within the limit', async () => {
+  const cache = new Map<string, unknown[][]>()
+  const load = vi.fn(async (key: string) => (key === 'empty' ? [] : [[key]]))
+  for (const key of ['a', 'b', 'a', 'c', 'empty', 'empty'])
+    expect(await cached(cache, key, load, 2)).toEqual(key === 'empty' ? [] : [[key]])
+  expect(load.mock.calls.flat()).toEqual(['a', 'b', 'c', 'empty', 'empty'])
+  expect([...cache.keys()]).toEqual(['a', 'c'])
 })
