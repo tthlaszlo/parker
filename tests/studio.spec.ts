@@ -57,11 +57,16 @@ test('uses the HTTP contract in read-only mode', async ({ page }) => {
     expect(version).toBe(1)
     expect(databaseId).toBe('sandbox')
     requests.push(sql)
-    const result = sql.includes('information_schema.tables')
-      ? [{ entity: 'items', kind: 'BASE TABLE', ns: 'public' }]
-      : sql.includes('information_schema.columns')
-        ? [{ pk: 1, field: 'id', dtype: 'integer', nullable: 'NO', default_value: null }]
-        : [[732]]
+    const id = { pk: 1, field: 'id', dtype: 'integer', nullable: 'NO', default_value: null }
+    // The first columns are read along with the catalog and name their table.
+    const early = sql.includes('AS owner_name')
+    const result = early
+      ? [{ ...id, owner_schema: 'public', owner_name: 'items' }]
+      : sql.includes('information_schema.tables')
+        ? [{ entity: 'items', kind: 'BASE TABLE', ns: 'public' }]
+        : sql.includes('information_schema.columns')
+          ? [id]
+          : [[732]]
     await route.fulfill({ json: { ok: true, result } })
   })
   await page.locator('parker-studio').evaluate((node) => {
@@ -89,7 +94,9 @@ test('uses the HTTP contract in read-only mode', async ({ page }) => {
   await expect(page.getByText('732', { exact: true })).toBeVisible()
   await click('Refresh schema')
   await expect.poll(() => requests.length).toBe(7)
-  expect(requests.slice(4)).toEqual(requests.slice(0, 3))
+  // The last table is known by then, so its columns are read by name.
+  expect([requests[4], requests[6]]).toEqual([requests[0], requests[2]])
+  expect(requests[5]).toContain('c.table_name=?')
 })
 test('discards late results after a connection change', async ({ page }) => {
   await page.locator('parker-studio').evaluate(async (node) => {
@@ -413,7 +420,7 @@ test('grows catalog pages and searches references on request in large MariaDB ca
           databaseId: `large-${batchSizes?.tables}`,
           batchSizes,
           queryFn: async (sql: string) => {
-            if (sql.includes('information_schema.tables')) {
+            if (sql.includes('information_schema.tables') && !sql.includes('AS owner_name')) {
               const [, size, offset] = /LIMIT (\d+) OFFSET (\d+)/.exec(sql) ?? []
               log.push(`${size}@${offset}`)
               return names
@@ -442,7 +449,7 @@ test('grows catalog pages and searches references on request in large MariaDB ca
   await connect()
   await expect(page.getByRole('gridcell')).toHaveCount(1)
   await expect(heading).toBeVisible()
-  expect(await take()).toEqual(['250@0', '2500@250', '25000@2750'])
+  expect(await take()).toEqual(['250@0', '100000@250'])
 
   await page.getByRole('button', { name: 'Structure', exact: true }).click()
   await expect(page.locator('.structure pre')).toContainText('CREATE TABLE t0000')

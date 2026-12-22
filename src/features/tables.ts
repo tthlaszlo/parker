@@ -1,7 +1,14 @@
 import { filterPanel } from '../components/filter-panel'
 import { grid, gridLoader } from '../components/grid'
 import { relatedRow } from '../components/related-row'
-import { cached, relations } from '../core/catalog'
+import {
+  cached,
+  earlyColumns,
+  lastTable,
+  openCatalog,
+  queries,
+  type Relation,
+} from '../core/catalog'
 import { decorate, tool } from '../core/icons'
 import { bar, button, type Context, dialog, el, input, loading, select, show } from '../core/ui'
 import { fieldFromColumn } from '../dialects/fields'
@@ -12,55 +19,6 @@ import { normalize, transport } from '../transport'
 import type { Statement } from '../types'
 import { navigation } from './navigation'
 import type { SchemaAction } from './schema'
-
-function queries(send: Context['send']) {
-  const inFlight = new Map<string, Promise<ReturnType<typeof normalize>>>()
-  function query(statement: Statement, names?: string[]) {
-    const key = JSON.stringify(statement)
-    let task = inFlight.get(key)
-    if (!task) {
-      task = send({ type: 'query', ...statement })
-        .then((result) => normalize(result, names))
-        .finally(() => inFlight.delete(key))
-      inFlight.set(key, task)
-    }
-    return task
-  }
-  async function all(
-    make: (offset: number, size: number) => Statement,
-    batch: number,
-    max = batch,
-  ) {
-    const rows: unknown[][] = []
-    for (;;) {
-      const statement = make(rows.length, batch)
-      const names = statement.sql.includes('AS entity')
-        ? ['ns', 'entity', 'kind', 'disk_bytes']
-        : [
-            'field',
-            'dtype',
-            'nullable',
-            'default_value',
-            'pk',
-            'native_type',
-            'automatic',
-            'enum_values',
-            'reference_info',
-          ]
-      const page = await query(statement, names)
-      // Older callback hosts may return only the original five named catalog fields.
-      const positions = names.map((name) => page.columns.indexOf(name))
-      const reorder = positions[0] >= 0 && positions.some((position, i) => position !== i)
-      for (const row of page.rows)
-        rows.push(reorder ? positions.map((position) => row[position]) : row)
-      if (page.rows.length < batch) return rows
-      batch = Math.min(batch * 10, max)
-    }
-  }
-  return { query, all }
-}
-
-type Relation = Table & { view: boolean; base?: boolean }
 
 function tableLoader(ctx: Context, name: string, keepFilters = false) {
   const { main } = ctx
@@ -85,18 +43,24 @@ export async function mount(workspace: Context) {
   const db = dialect(c),
     flags = c.features
   const { all, query } = queries(workspace.send)
-  const tables = await relations(workspace, async () => {
-    // Each catalog page costs the server a full listing, so later pages grow unless the host sets a size.
-    const batch = limit(c.batchSizes?.tables, 250)
-    const load = (make: Parameters<typeof all>[0]) =>
-      all(make, batch, c.batchSizes?.tables ? batch : 100000)
-    return state.get('diskUsage') === 'true'
-      ? await (await import('./disk')).sizedCatalog(workspace, db, load)
-      : await load(db.tables)
-  })
-  if (!main.querySelector('.loading')) return
   const label = (t: Table) => (c.dialect === 'postgresql' ? db.table(t) : t.name)
-  const initial = tables.find((x) => label(x) === state.get('table')) ?? tables[0]
+  const columnBatch = limit(c.batchSizes?.columns, 250)
+  const wanted = state.get('table')
+  const last = lastTable(state)
+  const saved = last && label(last) === wanted ? last : undefined
+  const batch = limit(c.batchSizes?.tables, 250)
+  const catalog = openCatalog(workspace, db, batch)
+  const { tables } = catalog
+  // These reads travel with the first catalog page.
+  const fresh = catalog.status !== 'complete'
+  const early =
+    fresh && (saved || !wanted) ? earlyColumns(workspace.send, db, columnBatch, saved) : undefined
+  const lookup = fresh && saved?.late ? catalog.find(saved) : undefined
+  await catalog.ready
+  if (!main.querySelector('.loading')) return
+  workspace.root.querySelector('.startup')?.remove()
+  let initial = tables.find((t) => label(t) === wanted)
+  if (!wanted || catalog.status === 'complete') initial ??= tables[0]
   const ddl = !flags?.readOnly && !flags?.schemaReadOnly && flags?.schemaEditor !== false
   const extras: HTMLElement[] = []
   if (c.dialect === 'postgresql') {
@@ -123,17 +87,22 @@ export async function mount(workspace: Context) {
   // Lives as long as this workspace. A schema refresh, schema edit or console visit mounts a new one.
   const columnCache = new Map<Relation, unknown[][]>()
   let controller: AbortController | undefined
-  const { head, header, open } = navigation(
+  let chosen = false
+  const { head, header, open, choose } = navigation(
     workspace,
-    tables,
+    catalog,
     initial,
     label,
     extras,
     (table) => {
+      chosen = true
       workspace.run(() => switchTable(table))
     },
     create,
   )
+  // Links stay available while the list is incomplete, and opening one waits for its table.
+  const link = (target: Table) => (catalog.has(target) ? () => open(label(target)) : undefined)
+
   async function switchTable(table?: Relation) {
     controller?.abort()
     controller = new AbortController()
@@ -171,6 +140,18 @@ export async function mount(workspace: Context) {
       pending?.remove()
     }
   }
+  if (!initial && catalog.status !== 'complete') {
+    if (create) create.disabled = true
+    tableLoader(workspace, saved?.name ?? wanted ?? '')
+    initial = saved && (await (lookup ?? catalog.find(saved)))
+    if (!initial && !chosen) {
+      await catalog.whole()
+      initial = tables.find((t) => label(t) === wanted) ?? tables[0]
+    }
+    // A table picked in the meantime wins.
+    if (chosen || workspace.signal.aborted) return
+    if (initial) choose(initial)
+  }
   await switchTable(initial)
 
   async function showTable(
@@ -183,11 +164,15 @@ export async function mount(workspace: Context) {
     let size = limit(c.pageSize)
     const { query, all } = queries(send)
     const consoleEnabled = !flags?.readOnly && !flags?.schemaReadOnly && flags?.console !== false
-    const loadColumns = (table: Table) =>
-      all((n) => db.columns(table, n), limit(c.batchSizes?.columns, 250))
+    const loadColumns = (table: Table, rows?: unknown[][]) =>
+      all((n) => db.columns(table, n), columnBatch, columnBatch, rows)
     const openSchema = (action: SchemaAction) => () =>
       run(async () => {
+        // These forms offer every table.
+        const listed = !['createTable', 'dropTable', 'truncateTable'].includes(action)
+        if (listed && !(await catalog.whole())) return
         const { editSchema } = await import('./schema')
+        if (ctx.signal.aborted || ctx.root.querySelector('dialog[open]')) return
         editSchema(
           ctx,
           action,
@@ -207,12 +192,17 @@ export async function mount(workspace: Context) {
       })
     const schemaButton = (action: SchemaAction) => button(l[action], openSchema(action))
     ctx.progress(2)
-    const meta = selectedTable ? await cached(columnCache, selectedTable, loadColumns) : []
+    const meta = selectedTable
+      ? await cached(columnCache, selectedTable, (table) =>
+          early ? early(table, tables[0], loadColumns) : loadColumns(table),
+        )
+      : []
     ctx.signal.throwIfAborted()
     const fields = meta.map((r) => String(r[0])),
       keys = meta.filter((r) => Number(r[4]) === 1).map((r) => String(r[0]))
     if (flags?.export !== false)
       workspace.schemaSql = async (list) => {
+        if (!(await catalog.whole())) return
         const { schemaSql } = await import('./schema-sql')
         if (!ctx.signal.aborted && list.isConnected)
           await schemaSql(
@@ -225,6 +215,7 @@ export async function mount(workspace: Context) {
           )
       }
     workspace.schemaSummary = async () => {
+      if (!(await catalog.whole())) return
       const entries = []
       for (const table of tables) {
         const columns = table === selectedTable ? meta : await loadColumns(table)
@@ -254,10 +245,7 @@ export async function mount(workspace: Context) {
     }
     const t = selectedTable
     if (!fields.length) throw Error(l.noColumns)
-    state.set(
-      'schema',
-      JSON.stringify({ table: t.name, columns: fields, names: tables.map((a) => a.name) }),
-    )
+    catalog.completion(t, fields)
     const editable = !flags?.readOnly && !t.view
     const pref = 'filters:' + label(t)
     let filters: Filter[] = JSON.parse(state.get(pref) ?? '[]'),
@@ -574,11 +562,8 @@ export async function mount(workspace: Context) {
                 columnsCard,
                 tools,
                 query,
-                (target) =>
-                  tables.some((row) => row.schema === target.schema && row.name === target.name)
-                    ? () => open(label(target))
-                    : undefined,
-                c.dialect === 'mariadb' && tables.length > 1000,
+                link,
+                c.dialect === 'mariadb' && (catalog.status !== 'complete' || tables.length > 1000),
               )
           })
         } else {
@@ -766,9 +751,7 @@ export async function mount(workspace: Context) {
             ctx.i18n,
             request,
             () => send({ type: 'query', ...db.related(target, value) }),
-            tables.some((row) => row.schema === target.schema && row.name === target.name)
-              ? () => open(label(target))
-              : undefined,
+            link(target),
           )
         },
         sortOrder: sort,

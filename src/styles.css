@@ -848,6 +848,14 @@ details .loading {
 .card .loading {
   height: 72px;
 }
+.listing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 4px 12px;
+  color: var(--muted);
+}
 details p,
 main > p,
 .list p,

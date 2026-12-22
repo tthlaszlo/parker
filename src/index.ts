@@ -76,6 +76,15 @@ export class ParkerStudio extends HTMLElement {
     if (config.theme?.borderRadius) root.style.setProperty('--radius', config.theme.borderRadius)
     for (const [k, v] of Object.entries(config.cssVariables ?? {}))
       root.style.setProperty('--' + k.replace(/^--/, ''), v)
+    const fail = (reason: unknown) => {
+      if (signal.aborted) return
+      const problem = reason instanceof Error ? reason : new Error(String(reason))
+      error.replaceChildren(
+        el('span', problem.message),
+        button(l.dismiss, () => error.replaceChildren()),
+      )
+      config.onError?.(problem, { operation: 'studio' })
+    }
     const run = (action: Action) => {
       error.replaceChildren()
       Promise.resolve()
@@ -85,13 +94,8 @@ export class ParkerStudio extends HTMLElement {
         })
         .catch((reason) => {
           if (signal.aborted) return
-          const problem = reason instanceof Error ? reason : new Error(String(reason))
-          error.replaceChildren(
-            el('span', problem.message),
-            button(l.dismiss, () => error.replaceChildren()),
-          )
           main.querySelector('.loading')?.remove()
-          config.onError?.(problem, { operation: 'studio' })
+          fail(reason)
         })
     }
     const kv = ['valkey', 'redis'].includes(config.dialect)
@@ -106,6 +110,7 @@ export class ParkerStudio extends HTMLElement {
       config,
       signal,
       run,
+      fail,
       send: transport(config, signal),
       state: this.memory,
       refresh: () => this.connect(false),
