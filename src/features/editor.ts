@@ -1,12 +1,43 @@
-import { autocompletion, completionKeymap } from '@codemirror/autocomplete'
+import { autocompletion, type CompletionSource, completionKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { MySQL, PostgreSQL, sql } from '@codemirror/lang-sql'
+import {
+  MySQL,
+  PostgreSQL,
+  type SQLDialect,
+  schemaCompletionSource,
+  sql,
+} from '@codemirror/lang-sql'
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers } from '@codemirror/view'
 import { button, type Context, el, select } from '../core/ui'
 import { labels } from '../messages'
 import { consoleLabels } from '../messages/console'
+
+// lang-sql builds its completion tree in quadratic time, which takes seconds with 100,000 names.
+const largeCatalog = 2000
+function completion(dialect: SQLDialect, stored = '{"names":[]}') {
+  const { table, columns, names }: { table?: string; columns?: string[]; names: string[] } =
+    JSON.parse(stored)
+  const schema = (list: string[]) =>
+    Object.fromEntries([
+      ...list.map((name): [string, string[]] => [name, []]),
+      ...(table === undefined ? [] : [[table, columns ?? []] as const]),
+    ])
+  if (names.length <= largeCatalog) return sql({ dialect, schema: schema(names) })
+  // Large catalogs match names by prefix and hand lang-sql only the first 100 matches.
+  const folded = names.map((name) => name.toLowerCase())
+  const source: CompletionSource = (context) => {
+    const typed = context.matchBefore(/[\p{L}\p{N}_]*$/u)?.text.toLowerCase() ?? ''
+    const matches: string[] = []
+    for (let i = 0; i < names.length && matches.length < 100; i++)
+      if (folded[i].startsWith(typed)) matches.push(names[i])
+    const result = schemaCompletionSource({ dialect, schema: schema(matches) })(context)
+    // Without validFor, every keystroke searches the whole catalog again.
+    return result && { ...result, validFor: undefined }
+  }
+  return [sql({ dialect }), dialect.language.data.of({ autocomplete: source })]
+}
 export function enhance(ctx: Context, textarea: HTMLTextAreaElement, tools: HTMLElement) {
   if (!textarea.isConnected) return
   const l = labels(ctx.config, consoleLabels)
@@ -23,10 +54,7 @@ export function enhance(ctx: Context, textarea: HTMLTextAreaElement, tools: HTML
       lineNumbers({ formatNumber: ctx.i18n.number }),
       keys.of([]),
       history(),
-      sql({
-        dialect: pg ? PostgreSQL : MySQL,
-        schema: JSON.parse(ctx.state.get('schema') ?? '{}'),
-      }),
+      completion(pg ? PostgreSQL : MySQL, ctx.state.get('schema')),
       syntaxHighlighting(defaultHighlightStyle),
       autocompletion(),
       keymap.of([...completionKeymap, ...defaultKeymap, ...historyKeymap]),
