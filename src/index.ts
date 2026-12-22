@@ -121,10 +121,12 @@ export class ParkerStudio extends HTMLElement {
           ;(await import('./features/console')).openConsole(context, mode.initial)
           return
         }
-        const module = kv ? await import('./features/keys') : await import('./features/tables')
+        // Request the grid together with the tables view, not after it. The view reports errors.
+        if (!kv) import('./components/grid').catch(() => {})
+        const { mount } = kv ? await import('./features/keys') : await import('./features/tables')
         signal.throwIfAborted()
         update(1)
-        await module.mount(context)
+        await mount(context)
       } finally {
         root.querySelector('.startup')?.remove()
       }
