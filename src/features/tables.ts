@@ -138,7 +138,7 @@ export async function mount(workspace: Context) {
   }
   const create = ddl ? button(l.createTable, () => {}) : undefined
   let controller: AbortController | undefined
-  const { header, open } = navigation(
+  const { head, header, open } = navigation(
     workspace,
     tables,
     initial,
@@ -367,7 +367,7 @@ export async function mount(workspace: Context) {
         if (editable && flags?.import !== false) top.append(upload)
         if (consoleEnabled) top.append(sql)
         top.append(tool('refresh', l.refreshData, () => run(render)))
-        if (top.parentElement !== main) main.prepend(top)
+        if (head.parentElement !== main) main.prepend(head)
       }
       update(filters.length)
       columnsButton.textContent = hidden.size ? count('hiddenColumns', hidden.size) : l.columns
@@ -554,7 +554,7 @@ export async function mount(workspace: Context) {
           )
       }
       function structure() {
-        const head = header(
+        header(
           true,
           () => run(render),
           () => {},

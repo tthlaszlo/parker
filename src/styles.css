@@ -442,6 +442,54 @@ select:focus-visible {
 .segments button:hover {
   color: var(--ink);
 }
+.toolbar {
+  row-gap: 6px;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+/* The sidebar header stays on one row and drops tab icons, then labels. */
+.rail-head {
+  container: rail / inline-size;
+  flex-wrap: nowrap;
+}
+.rail-head .icon {
+  flex: none;
+}
+.rail-head .segments {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.rail-head .segments button {
+  min-width: 0;
+}
+.rail-head .segments span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container rail (width < 272px) {
+  .rail-head .segments button {
+    padding-inline: 6px;
+  }
+  .rail-head .segments svg {
+    display: none;
+  }
+}
+@container rail (width < 212px) {
+  .rail-head .segments svg {
+    display: block;
+  }
+  .rail-head .segments span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
 .rail-foot,
 .pagination {
   min-height: 44px;
@@ -706,19 +754,10 @@ input[type="checkbox"] {
   .toolbar strong {
     max-width: min(100%, 180px);
   }
-  .rail-head .segments button {
-    padding-inline: 6px;
-  }
 }
 @container (max-width: 710px) {
   .rail {
     width: 185px;
-  }
-  .rail-head .segments button {
-    padding-inline: 5px;
-  }
-  .rail-head .segments svg {
-    display: none;
   }
   .rail-foot .with-icon {
     font-size: 12px;
@@ -735,9 +774,6 @@ input[type="checkbox"] {
   .segments {
     flex-wrap: wrap;
     max-width: 100%;
-  }
-  .rail-head .segments button {
-    white-space: normal;
   }
   .toolbar strong {
     max-width: 100%;

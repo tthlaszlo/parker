@@ -162,16 +162,21 @@ export function inline(
     const array = field.type === 'array' || field.type.endsWith('[]')
     const editor = create(array && typeof value === 'string' ? (arrayItems(value) ?? value) : value)
     const { control } = editor
+    const read = () => (nil.checked ? null : editor.read())
+    let save: HTMLButtonElement | null | undefined
+    let opened: string | null | undefined
     function validate() {
       let message = ''
-      if (!nil.checked) {
-        try {
-          editor.read()
-        } catch {
-          message = format(editorLabels.invalidField, { field: field.name })
-        }
+      let next: string | null | undefined
+      try {
+        next = read()
+      } catch {
+        message = format(editorLabels.invalidField, { field: field.name })
       }
       control.setCustomValidity(message)
+      // Keep invalid input submittable so the browser can explain the problem.
+      if (save) save.disabled = !message && next === opened
+      return next
     }
     const content = el('form', '', 'stack inline-editor')
     content.onsubmit = (event) => event.preventDefault()
@@ -186,13 +191,13 @@ export function inline(
         validate()
       }
     }
-    validate()
+    opened = validate()
     dialog(
       ctx,
       field.name,
       content,
       () => {
-        const next = nil.checked ? null : editor.read()
+        const next = read()
         drafts.stage(
           row,
           field.name,
@@ -207,6 +212,8 @@ export function inline(
     )
     const popup = content.closest('dialog')
     popup?.addEventListener('close', () => lifetime.abort())
+    save = popup?.querySelector<HTMLButtonElement>('.primary')
+    if (save) save.disabled = true
     content.onkeydown = (event) => {
       const target = event.target
       if (
@@ -217,8 +224,7 @@ export function inline(
       )
         return
       event.preventDefault()
-      if (!target.closest('.ref-picker'))
-        popup?.querySelector<HTMLButtonElement>('.primary')?.click()
+      if (!target.closest('.ref-picker')) save?.click()
     }
     control.focus()
     if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement)

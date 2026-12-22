@@ -615,13 +615,30 @@ test('inline edits use typed controls and stage only real changes', async ({ pag
   await page.getByRole('button', { name: 'Apply', exact: true }).click()
   await expect(cells).toHaveCount(10)
 
-  // Staging untouched values leaves no draft, whatever the control normalizes.
   for (let index = 1; index < 10; index++) {
     await open(index)
-    if (index === 3) await dialog.locator('textarea').press('Escape')
-    else await stage.click()
+    await expect(stage).toBeDisabled()
+    await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
   }
+  await open(9)
+  await dialog.locator('textarea').fill('changed')
+  await expect(stage).toBeEnabled()
+  await dialog.locator('textarea').fill('one\ntwo')
+  await expect(stage).toBeDisabled()
+  await dialog.getByLabel('NULL').check()
+  await expect(stage).toBeEnabled()
+  await page.keyboard.press('Escape')
+
+  // Returning a draft to its original value removes it, whatever the control normalizes.
+  await open(2)
+  await dialog.getByRole('switch').uncheck()
+  await stage.click()
+  await expect(page.getByText('Save changes')).toBeVisible()
+  await open(2)
+  await expect(stage).toBeDisabled()
+  await dialog.getByRole('switch').check()
+  await stage.click()
   await expect(page.getByText('Save changes')).toBeHidden()
 
   await open(1)
@@ -655,7 +672,8 @@ test('inline edits use typed controls and stage only real changes', async ({ pag
   await page.keyboard.press('Enter')
   await open(7)
   await expect(dialog.locator('.array-items input')).toHaveCount(2)
-  await stage.click()
+  await expect(stage).toBeDisabled()
+  await page.keyboard.press('Escape')
   await open(8)
   await dialog.locator('summary').click()
   await expect(dialog.getByText('Research (#8)')).toBeVisible()
