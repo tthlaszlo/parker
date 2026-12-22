@@ -499,3 +499,36 @@ export const DiskUsage: Story = {
       ?.click()
   },
 }
+
+export const LongTableNames: Story = {
+  render({ mode, narrow }) {
+    const studio = document.createElement('parker-studio')
+    studio.style.height = 'calc(100vh - 2rem)'
+    if (narrow) studio.style.maxWidth = '375px'
+    const fixture = sample()
+    studio.config = {
+      dialect: 'postgresql',
+      databaseId: 'long-names',
+      theme: { mode },
+      queryFn: async (sql, params) => {
+        if (!sql.includes('information_schema.tables')) return fixture.queryFn(sql, params)
+        const size = sql.includes('AS disk_bytes') ? { disk_bytes: '32768' } : {}
+        return [
+          { ns: 'public', entity: 'projects', kind: 'BASE TABLE', ...size },
+          {
+            ns: 'public',
+            entity: 'quarterly_portfolio_allocation_snapshots_archive',
+            kind: 'BASE TABLE',
+            ...size,
+          },
+          { ns: 'public', entity: 'active_projects_with_their_owning_teams_view', kind: 'VIEW' },
+        ]
+      },
+      transactionFn: fixture.transactionFn,
+    }
+    return studio
+  },
+  play: DiskUsage.play,
+}
+
+export const LongTableNamesNarrow: Story = { ...LongTableNames, args: { narrow: true } }

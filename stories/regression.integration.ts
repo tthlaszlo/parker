@@ -689,3 +689,32 @@ test('studio / disk usage', async ({ page }) => {
   await page.goto('/iframe.html?id=parker-studio--disk-usage&viewMode=story')
   await expect(page.locator('[data-table] small')).toHaveText(['32 KiB', '0 B'])
 })
+
+for (const [state, selectable] of [
+  ['tables', 2],
+  ['narrow-dark', 2],
+  ['disk-usage', 2],
+  ['drop-selected', 2],
+  ['long-table-names', 2],
+  ['long-table-names-narrow', 2],
+] as const)
+  test(`studio / table list fits the sidebar in ${state}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await page.goto(`/iframe.html?id=parker-studio--${state}&viewMode=story`)
+    const list = page.locator('aside .list')
+    await expect(list.locator('input[type=checkbox]')).toHaveCount(selectable)
+    if (state.startsWith('long') || state === 'disk-usage')
+      await expect(list.locator('[data-table] small')).toHaveCount(2)
+    if (state === 'drop-selected') await page.getByRole('dialog').getByText('Cancel').click()
+    expect(
+      await list.evaluate((node) => ({
+        overflow: node.scrollWidth - node.clientWidth,
+        scrolled: node.scrollLeft,
+      })),
+    ).toEqual({ overflow: 0, scrolled: 0 })
+    if (state.startsWith('long'))
+      for (const name of await list.locator('[data-table*="_"] span').all()) {
+        await expect(name).toHaveCSS('text-overflow', 'ellipsis')
+        expect(await name.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true)
+      }
+  })
