@@ -561,6 +561,116 @@ test('inline saves only changed fields and retains rejected rows', async ({ page
   await expect(page.getByText('Alpha', { exact: true })).toHaveCount(0)
 })
 
+test('inline edits use typed controls and stage only real changes', async ({ page }) => {
+  const updates: unknown[] = []
+  await page.exposeFunction('recordUpdate', (params: unknown) => updates.push(params))
+  await page.locator('parker-studio').evaluate((node) => {
+    const columns = [
+      ['id', 'integer', 'NO', null, 1],
+      ['status', 'USER-DEFINED', 'NO', null, 0, 'state', 0, ['Active', 'Draft'], null],
+      ['active', 'boolean', 'YES', null, 0],
+      ['level', 'boolean', 'NO', null, 0],
+      ['due', 'date', 'YES', null, 0],
+      ['quantity', 'integer', 'NO', null, 0],
+      ['settings', 'jsonb', 'YES', null, 0],
+      ['tags', 'ARRAY', 'YES', null, 0],
+      ['team_id', 'integer', 'YES', null, 0, 'int4', 0, null, ['public', 'teams', 'id']],
+      ['code', 'character varying', 'YES', null, 0],
+    ]
+    const row = [1, 'Active', true, 2, '2026-03-01', 3, { a: 1 }, ['x'], 7, 'one\ntwo']
+    Object.assign(node, {
+      config: {
+        dialect: 'postgresql',
+        queryFn: async (sql: string, params: unknown) => {
+          if (sql.startsWith('UPDATE')) {
+            await (window as unknown as { recordUpdate(p: unknown): Promise<void> }).recordUpdate(
+              params,
+            )
+            return []
+          }
+          if (sql.includes('AS caption')) return [['name']]
+          if (sql.includes('AS ref_id')) return [[8, 'Research']]
+          if (sql.includes('information_schema.tables')) return [['public', 'items', 'BASE TABLE']]
+          if (sql.includes('information_schema.columns')) return columns
+          return [row]
+        },
+      },
+    })
+  })
+  const dialog = page.getByRole('dialog')
+  const cells = page.getByRole('gridcell')
+  const stage = dialog.getByRole('button', { name: 'Stage change' })
+  const open = async (index: number) => {
+    await cells.nth(index).dblclick()
+    await expect(dialog).toBeVisible()
+  }
+  await page.setViewportSize({ width: 2400, height: 800 })
+  await expect(cells).toHaveCount(9)
+  // JSON columns start hidden.
+  await page
+    .getByRole('button', { name: /hidden|Columns/i })
+    .first()
+    .click()
+  await page.getByLabel('settings', { exact: true }).check()
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await expect(cells).toHaveCount(10)
+
+  // Staging untouched values leaves no draft, whatever the control normalizes.
+  for (let index = 1; index < 10; index++) {
+    await open(index)
+    if (index === 3) await dialog.locator('textarea').press('Escape')
+    else await stage.click()
+    await expect(dialog).toHaveCount(0)
+  }
+  await expect(page.getByText('Save changes')).toBeHidden()
+
+  await open(1)
+  await dialog.getByLabel('status').selectOption('Draft')
+  await stage.click()
+  await open(2)
+  await dialog.getByRole('switch').uncheck()
+  await page.keyboard.press('Enter')
+  await open(4)
+  await expect(dialog.getByLabel('due').locator('visible=true').last()).toHaveAttribute(
+    'type',
+    'date',
+  )
+  await dialog.locator('input[type=date]').fill('2026-04-02')
+  await page.keyboard.press('Enter')
+  await open(5)
+  await dialog.locator('input').fill('many')
+  await page.keyboard.press('Enter')
+  await expect(dialog).toBeVisible()
+  await dialog.locator('input').fill('12')
+  await page.keyboard.press('Enter')
+  await open(6)
+  await dialog.locator('textarea').fill('{')
+  await page.keyboard.press('Enter')
+  await expect(dialog).toBeVisible()
+  await dialog.getByLabel('NULL').check()
+  await stage.click()
+  await open(7)
+  await dialog.getByRole('button', { name: /Add/ }).click()
+  await page.keyboard.type('y')
+  await page.keyboard.press('Enter')
+  await open(7)
+  await expect(dialog.locator('.array-items input')).toHaveCount(2)
+  await stage.click()
+  await open(8)
+  await dialog.locator('summary').click()
+  await expect(dialog.getByText('Research (#8)')).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(dialog).toBeVisible()
+  await dialog.getByText('Research (#8)').click()
+  await page.keyboard.press('Enter')
+  await expect(dialog).toHaveCount(0)
+  expect(updates).toEqual([])
+  await page.getByText('Save changes').click()
+  await expect
+    .poll(() => updates)
+    .toEqual([['Draft', '0', '2026-04-02', '12', null, '{"x","y"}', '8', 1]])
+})
+
 test('inline drafts are isolated across connections', async ({ page }) => {
   await page.getByText('Field Notes 1', { exact: true }).dblclick()
   await page.locator('dialog textarea').fill('Pending')

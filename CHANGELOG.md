@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Used the typed field editors for inline cell edits, including enum lists, switches, dates, related record search and JSON validation.
 - Fixed the table list scrolling sideways, which cut off group headings and row checkboxes.
 - Counted keys inside prefix folders in the key sidebar heading, and kept folders and **All keys** visible while searching.
 - Reported updates and deletes that match no row, and key edits after expiry, instead of treating them as saved. The record form and string editor keep the draft. Hosts must return the matched row count or omit `rowCount`.

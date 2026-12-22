@@ -26,6 +26,14 @@ export function prettyJson(source: string) {
   return output
 }
 
+// Read back a literal written by arrayParameter. Other array syntax returns undefined.
+export function arrayItems(literal: string) {
+  const items = Array.from(literal.matchAll(/"((?:\\[\s\S]|[^"\\])*)"|NULL/g), ([, item]) =>
+    item === undefined ? null : item.replace(/\\([\s\S])/g, '$1'),
+  )
+  return arrayParameter(items) === literal ? items : undefined
+}
+
 export function fieldEditor(
   field: Field,
   value: unknown,
@@ -33,6 +41,8 @@ export function fieldEditor(
   config: Config,
   signal: AbortSignal,
   changed: () => void,
+  // Keep line breaks in types without a dedicated control.
+  multiline = false,
 ) {
   const { name, type, choices, reference } = field
   const root = el('div', '', 'field-editor')
@@ -54,7 +64,11 @@ export function fieldEditor(
     menu.selectedIndex = value == null ? 0 : Math.max(0, choices.indexOf(initial) + 1)
     control = menu
     read = () => choices[menu.selectedIndex - 1] ?? invalid()
-  } else if (type === 'boolean' || type === 'bool') {
+  } else if (
+    (type === 'boolean' || type === 'bool') &&
+    // A tinyint(1) can hold other numbers, which a switch would misreport.
+    (value == null || /^(true|false|t|f|1|0)$/i.test(initial))
+  ) {
     box.type = 'checkbox'
     box.setAttribute('role', 'switch')
     box.checked = /^(true|t|1)$/i.test(initial)
@@ -133,7 +147,7 @@ export function fieldEditor(
           Array.from(list.querySelectorAll('input'), (item) => (item.disabled ? null : item.value)),
         ),
     }
-  } else if (/^(tinytext|text|mediumtext|longtext|jsonb?)$/.test(type)) {
+  } else if (multiline || /^(tinytext|text|mediumtext|longtext|jsonb?)$/.test(type)) {
     const area = el('textarea')
     area.rows = 3
     area.value = initial

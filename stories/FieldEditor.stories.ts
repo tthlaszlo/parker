@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/web-components-vite'
 import css from '../src/components/add-record.css?inline'
 import { fieldEditor } from '../src/components/field-editor'
+import editorCss from '../src/components/field-editor.css?inline'
 import { button, el } from '../src/core/ui'
 import { fieldFromColumn } from '../src/dialects/fields'
 import { labels } from '../src/messages'
@@ -93,7 +94,7 @@ export default {
     form.style.display = 'grid'
     form.style.gap = '10px'
     root.append(form)
-    host.attachShadow({ mode: 'open' }).append(el('style', styles + css), root)
+    host.attachShadow({ mode: 'open' }).append(el('style', styles + css + editorCss), root)
     return host
   },
 } satisfies Meta<Args>
