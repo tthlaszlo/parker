@@ -65,6 +65,16 @@ for (const state of ['tables', 'read-only', 'narrow-dark', 'keys']) {
   })
 }
 
+test('studio / expired key keeps the string draft', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--expired-key&viewMode=story')
+  const dialog = page.getByRole('dialog', { name: 'Edit string' })
+  await expect(dialog.getByRole('alert')).toContainText('The key no longer exists')
+  await expect(dialog.locator('textarea')).toHaveValue('Typed before the key expired')
+  await dialog.getByText('Cancel').click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('main pre')).toHaveText('forest')
+})
+
 for (const state of ['default', 'dark']) {
   test(`add record / ${state}`, async ({ page }) => {
     if (state === 'dark') await page.setViewportSize({ width: 360, height: 580 })

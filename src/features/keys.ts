@@ -92,6 +92,29 @@ export async function mount(ctx: Context) {
       )
   }
   async function open(key: string, position = '0') {
+    function editString(draft: string, problem = '') {
+      const form = el('div', '', 'stack')
+      const box = el('textarea')
+      box.setAttribute('aria-label', l.value)
+      box.value = draft
+      form.append(box)
+      if (problem) {
+        const note = el('p', problem)
+        note.setAttribute('role', 'alert')
+        form.append(note)
+      }
+      dialog(ctx, l.editString, form, async () => {
+        try {
+          // SET with XX replies with null when the key has expired.
+          if (!(await cmd('SET', key, box.value, 'XX', 'KEEPTTL'))) throw Error(l.keyGone)
+        } catch (error) {
+          // The dialog closes before the request, so offer the text again.
+          editString(box.value, error instanceof Error ? error.message : String(error))
+          throw error
+        }
+        await open(key)
+      })
+    }
     const pending = loading(ctx.i18n)
     main.replaceChildren(pending)
     const type = String(await cmd('TYPE', key))
@@ -122,8 +145,9 @@ export async function mount(ctx: Context) {
           const seconds = input(l.seconds, String(ttl))
           dialog(ctx, l.expiryTitle, seconds, async () => {
             if (seconds.value === '-1') await cmd('PERSIST', key)
-            else if (/^[1-9]\d*$/.test(seconds.value)) await cmd('EXPIRE', key, seconds.value)
-            else throw Error(l.invalidExpiry)
+            else if (/^[1-9]\d*$/.test(seconds.value)) {
+              if (!Number(await cmd('EXPIRE', key, seconds.value))) throw Error(l.keyGone)
+            } else throw Error(l.invalidExpiry)
             await open(key)
           })
         }),
@@ -149,18 +173,7 @@ export async function mount(ctx: Context) {
           ),
         ),
       )
-      if (type === 'string')
-        tools.append(
-          button(l.edit, () => {
-            const box = el('textarea')
-            box.setAttribute('aria-label', l.value)
-            box.value = show(value)
-            dialog(ctx, l.editString, box, async () => {
-              await cmd('SET', key, box.value, 'XX', 'KEEPTTL')
-              await open(key)
-            })
-          }),
-        )
+      if (type === 'string') tools.append(button(l.edit, () => editString(show(value))))
       else
         tools.append(
           button(l.addEntry, () => {

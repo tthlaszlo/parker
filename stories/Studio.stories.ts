@@ -51,6 +51,38 @@ export const ReadOnly: Story = { args: { readOnly: true, dialect: 'mysql' } }
 export const NarrowDark: Story = { args: { narrow: true, mode: 'dark' } }
 export const Keys: Story = { args: { dialect: 'redis' } }
 
+export const ExpiredKey: Story = {
+  args: { dialect: 'redis', mode: 'dark' },
+  render({ dialect, mode }) {
+    const studio = document.createElement('parker-studio')
+    studio.style.height = 'calc(100vh - 2rem)'
+    const host = sample()
+    studio.config = {
+      dialect,
+      databaseId: dialect,
+      theme: { mode },
+      // The key expires while the editor is open.
+      commandFn: async (args) => (args[0] === 'SET' ? null : host.commandFn(args)),
+    }
+    return studio
+  },
+  async play({ canvasElement }) {
+    const root = canvasElement.querySelector('parker-studio')?.shadowRoot
+    const find = (scope: string, text: string) =>
+      waitFor(() => {
+        const button = Array.from(root?.querySelectorAll<HTMLButtonElement>(scope) ?? []).find(
+          (b) => b.textContent === text,
+        )
+        if (!button) throw Error(`Waiting for ${text}`)
+        return button
+      })
+    ;(await find('main button', 'Edit')).click()
+    const box = root?.querySelector<HTMLTextAreaElement>('dialog textarea')
+    if (box) box.value = 'Typed before the key expired'
+    ;(await find('dialog button', 'Save')).click()
+  },
+}
+
 export const Structure: Story = {
   args: { extended: true, readOnly: true },
   async play({ canvasElement }) {

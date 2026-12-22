@@ -2,6 +2,7 @@ import { bar, button, type Context, dialog, el, show } from '../core/ui'
 import type { Field } from '../dialects/fields'
 import { format, labels } from '../messages'
 import { inlineLabels } from '../messages/inline'
+import { affectedRows } from '../transport'
 import { Drafts } from './drafts'
 
 export function inline(
@@ -38,14 +39,7 @@ export function inline(
             signal.throwIfAborted()
             try {
               const result = await write(row, Object.fromEntries(changes))
-              if (
-                result &&
-                typeof result === 'object' &&
-                'rowCount' in result &&
-                result.rowCount !== undefined &&
-                result.rowCount !== 1
-              )
-                throw Error(l.noRows)
+              if ((affectedRows(result) ?? 1) !== 1) throw Error(l.noRows)
             } catch {
               signal.throwIfAborted()
               failed.add(row)

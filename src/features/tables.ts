@@ -468,11 +468,10 @@ export async function mount(workspace: Context) {
         Object.fromEntries(keys.map((k) => [k, data[i][columns.indexOf(k)]]))
       const keyed = (i: number) =>
         keys.length > 0 && Object.values(identity(i)).every((value) => value != null)
-      const execute = async (queries: Statement[], deleting = false) => {
+      const execute = async (queries: Statement[]) => {
         if (queries.length === 1) await send({ type: 'query', ...queries[0] })
         else await send({ type: 'transaction', queries })
         ctx.config.onEvent?.('saved', { count: queries.length })
-        if (deleting && rows.length === queries.length) offset = Math.max(0, offset - size)
         await render()
       }
       function openRecord(index?: number, editing = false) {
@@ -506,7 +505,7 @@ export async function mount(workspace: Context) {
                 editing && index !== undefined
                   ? db.write(t, 'UPDATE', values, identity(index))
                   : db.write(t, 'INSERT', values)
-              await send({ type: 'query', ...statement })
+              return send({ type: 'query', ...statement })
             },
             render,
           )
@@ -542,11 +541,13 @@ export async function mount(workspace: Context) {
                 ctx,
                 l.deleteRecords,
                 el('p', count('confirmDelete', selected.size)),
-                () =>
-                  execute(
-                    [...selected].map((i) => db.write(t, 'DELETE', {}, identity(i))),
-                    true,
-                  ),
+                async () => {
+                  const queries = [...selected].map((i) => db.write(t, 'DELETE', {}, identity(i)))
+                  await (await import('./remove')).removeRows(ctx, queries, () => {
+                    if (rows.length === queries.length) offset = Math.max(0, offset - size)
+                    return render()
+                  })
+                },
                 l.delete,
               ),
             ),

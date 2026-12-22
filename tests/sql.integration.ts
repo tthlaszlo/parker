@@ -29,7 +29,11 @@ async function connect(
           values: params as unknown[],
           rowMode: 'array',
         })
-        return { columns: result.fields.map((f) => f.name), rows: result.rows }
+        return {
+          columns: result.fields.map((f) => f.name),
+          rows: result.rows,
+          rowCount: result.rowCount ?? undefined,
+        }
       },
     }
   }
@@ -52,7 +56,8 @@ async function connect(
       if (!values.every((v) => v === null || typeof v === 'string' || typeof v === 'number'))
         throw Error('Unexpected fixture value')
       const [rows, fields] = await client.execute(sql, values)
-      return { columns: fields?.map((f) => f.name) ?? [], rows: Array.isArray(rows) ? rows : [] }
+      if (!Array.isArray(rows)) return { columns: [], rows: [], rowCount: rows.affectedRows }
+      return { columns: fields?.map((f) => f.name) ?? [], rows }
     },
   }
 }
@@ -381,6 +386,29 @@ for (const engine of Object.keys(images) as Engine[]) {
       await dialog.getByLabel('status', { exact: true }).selectOption({ label: "Owner's" })
       await click('Save')
       await expect(cells).toContainText(['1', '9', "Owner's"])
+
+      await page.locator('aside button').filter({ hasText: 'teams' }).click()
+      await expect(cells).toHaveText(['8', 'Design', '9', 'Engineering'])
+      await select(1)
+      await click('Edit')
+      // Saving identical text matches the row, so it must not look like a lost update.
+      await fill('name', 'Design')
+      await click('Save')
+      await expect(dialog).toHaveCount(0)
+      await select(1)
+      await click('Edit')
+      await fill('name', 'Typed before the delete')
+      await query({ sql: 'DELETE FROM teams WHERE id = 8' })
+      await click('Save')
+      await expect(dialog.getByRole('alert')).toContainText('No row was changed')
+      await expect(dialog.getByRole('textbox', { name: 'name', exact: true })).toHaveValue(
+        'Typed before the delete',
+      )
+      await click('Cancel')
+      await select(1)
+      await remove()
+      await expect(page.getByRole('alert')).toContainText('Records not found for deletion: 1')
+      await expect(cells).toHaveText(['9', 'Engineering'])
     })
   })
 }

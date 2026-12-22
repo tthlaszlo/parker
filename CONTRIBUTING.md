@@ -57,6 +57,13 @@ HTTP server serves the distribution and a synthetic command and batch API.
 Node's built-in SQLite runs the fixture reads and writes in memory. Catalog
 responses are synthetic. This test adds no browser dependency or database dialect.
 
+## Smoke tests
+
+Run `pnpm test:e2e tests/smoke.spec.ts` for a quick pass over the built package in all five
+dialects. SQL runs on Node's in-memory SQLite and keys use a small in-memory store
+([host](tests/support/host.ts)), so Docker is not needed. Assertions read the stored data directly.
+These tests also run in `pnpm check`. They do not replace the engine suites below.
+
 ## SQL integration
 
 With a local Docker daemon and Chromium installed, run `pnpm test:sql`. Select one

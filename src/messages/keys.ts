@@ -9,6 +9,7 @@ export const keyLabels = {
   key: 'Key',
   createString: 'Create string',
   keyExists: 'Key exists',
+  keyGone: 'The key no longer exists. Nothing was saved.',
   unavailableKey: 'Unavailable key · {type}',
   noExpiry: 'No expiry',
   ttl: 'TTL',

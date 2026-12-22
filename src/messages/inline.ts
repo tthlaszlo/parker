@@ -1,4 +1,7 @@
 export const inlineLabels = {
+  rowsNotDeleted: 'Records not found for deletion: {rows}',
+  noRowChanged:
+    'No row was changed. It may have been changed or deleted elsewhere. Cancel and refresh to check.',
   copyCell: 'Copy',
   pasteCell: 'Paste',
   clipboardError: 'Clipboard access failed.',

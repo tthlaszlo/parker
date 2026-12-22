@@ -125,6 +125,19 @@ for (const [dialect, image, cli] of [
         if (seconds === '-1') expect(expiry()).toBe(-1)
         else expect(command('TTL', 'test-string')).toBeGreaterThan(115)
       }
+      await click('Edit')
+      const draft = page.locator('dialog textarea')
+      await draft.fill('typed before expiry')
+      expect(command('DEL', 'test-string')).toBe(1)
+      await click('Save')
+      await expect(page.getByRole('dialog').getByRole('alert')).toContainText('no longer exists')
+      await expect(draft).toHaveValue('typed before expiry')
+      expect(command('EXISTS', 'test-string')).toBe(0)
+      await click('Cancel')
+      await click('TTL')
+      await page.getByPlaceholder('Seconds').fill('60')
+      await click('Save')
+      await expect(page.getByRole('alert')).toContainText('no longer exists')
     } finally {
       docker('rm', '-f', '-v', id)
     }

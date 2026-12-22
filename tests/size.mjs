@@ -32,6 +32,7 @@ check('Initial SQL view', core + grid + sql, 70000)
 for (const name of [
   'add-record',
   'inline',
+  'remove',
   'column-picker',
   'schema',
   'structure',

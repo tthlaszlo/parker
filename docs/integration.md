@@ -31,6 +31,8 @@ Return an HTTP success status and a JSON envelope. Ordered rows preserve duplica
 }
 ```
 
+For writes, set `rowCount` to the number of rows the statement matched. Parker treats a reported 0 for an UPDATE or DELETE as a missing row: the record form keeps its draft and a delete lists how many records were not found. Configure drivers that count only modified rows to report matched rows, otherwise saving an unchanged value looks like a failure. Never return a constant 0. Omit `rowCount` if the driver cannot provide it. Parker then cannot detect a write that matched no row.
+
 Object rows and positional rows are also supported. Preserve SELECT order for positional rows and metadata aliases for object rows. Return an empty array for statements without results. Preserve the requested page size, including the extra row used to detect the next page. Reject oversized requests explicitly.
 
 Multi-row changes use one transaction request. Execute the statements on a single connection, roll back on failure and return an ordered array of results. An unsupported transaction should fail before the first write.

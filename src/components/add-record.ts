@@ -2,7 +2,9 @@ import { icon, tool } from '../core/icons'
 import { button, type Context, el, select, show } from '../core/ui'
 import { fieldFromColumn } from '../dialects/fields'
 import { format, labels } from '../messages'
+import { inlineLabels } from '../messages/inline'
 import { sqlLabels } from '../messages/sql'
+import { affectedRows } from '../transport'
 import css from './add-record.css?inline'
 import { fieldEditor } from './field-editor'
 
@@ -12,7 +14,7 @@ export function recordDialog(
   metadata: unknown[][],
   initial: ReadonlyMap<string, unknown>,
   editing: boolean,
-  write: (values: Record<string, string | null>) => Promise<void>,
+  write: (values: Record<string, string | null>) => Promise<unknown>,
   refresh: () => Promise<void>,
 ) {
   if (ctx.signal.aborted) return
@@ -117,7 +119,9 @@ export function recordDialog(
     error.textContent = ''
     ctx.run(async () => {
       try {
-        await write(values)
+        const result = await write(values)
+        if (editing && affectedRows(result) === 0)
+          throw Error(labels(ctx.config, inlineLabels).noRowChanged)
       } catch (reason) {
         if (ctx.signal.aborted) return
         save.disabled = cancel.disabled = fields.disabled = false

@@ -19,6 +19,11 @@ export function normalize(data: QueryResult, names: string[] = []) {
     rows: (data as Record<string, unknown>[]).map((row) => columns.map((k) => row[k])),
   }
 }
+// Hosts may omit the count, so undefined means unknown rather than zero.
+export function affectedRows(result: unknown) {
+  if (!result || typeof result !== 'object' || !('rowCount' in result)) return
+  return result.rowCount == null ? undefined : Number(result.rowCount)
+}
 export function transport(c: Config, signal: AbortSignal) {
   const l = labels(c, {})
   const missing = {
