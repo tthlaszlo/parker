@@ -1,7 +1,10 @@
+import { arrayItems, fieldEditor } from '../components/field-editor'
+import css from '../components/field-editor.css?inline'
 import { bar, button, type Context, dialog, el, show } from '../core/ui'
 import type { Field } from '../dialects/fields'
 import { format, labels } from '../messages'
 import { inlineLabels } from '../messages/inline'
+import { sqlLabels } from '../messages/sql'
 import { affectedRows } from '../transport'
 import { Drafts } from './drafts'
 
@@ -17,6 +20,7 @@ export function inline(
 ) {
   const { root, signal } = ctx
   const l = labels(ctx.config, inlineLabels)
+  const editorLabels = labels(ctx.config, sqlLabels)
   const drafts = new Drafts()
   const failed = new Set<number>()
   let saving = false
@@ -128,44 +132,97 @@ export function inline(
     const original = displayed[row][column]
     const changes = drafts.rows.get(row)
     const value = changes?.has(field.name) ? changes.get(field.name) : original
-    const text = el('textarea')
-    text.className = 'inline-editor'
-    text.rows = 3
-    text.setAttribute('aria-label', field.name)
-    text.value = value === null ? '' : show(value)
-    const content = el('div', '', 'stack')
-    content.append(text)
+    const lifetime = new AbortController()
+    const active = AbortSignal.any([signal, lifetime.signal])
     const nil = el('input')
     nil.type = 'checkbox'
     nil.checked = value === null && field.nullable
-    text.oninput = () => {
-      nil.checked = false
+    const create = (initial: unknown) =>
+      fieldEditor(
+        field,
+        initial,
+        editorLabels,
+        ctx.config,
+        active,
+        () => {
+          nil.checked = false
+          validate()
+        },
+        true,
+      )
+    // Controls normalize values, so compare against the original as the control reads it.
+    let baseline: string | undefined
+    if (original !== null) {
+      try {
+        baseline = create(original).read()
+      } catch {
+        // The original does not fit its control, so any valid value is a change.
+      }
     }
+    const array = field.type === 'array' || field.type.endsWith('[]')
+    const editor = create(array && typeof value === 'string' ? (arrayItems(value) ?? value) : value)
+    const { control } = editor
+    function validate() {
+      let message = ''
+      if (!nil.checked) {
+        try {
+          editor.read()
+        } catch {
+          message = format(editorLabels.invalidField, { field: field.name })
+        }
+      }
+      control.setCustomValidity(message)
+    }
+    const content = el('form', '', 'stack inline-editor')
+    content.onsubmit = (event) => event.preventDefault()
+    content.append(el('style', css), editor.root)
     if (field.nullable) {
       const label = el('label', ctx.i18n.l.nullValue)
       label.prepend(nil)
       content.append(label)
+      nil.onchange = () => {
+        // A partly typed date would otherwise block staging NULL.
+        if (nil.checked && control.validity.badInput) control.value = ''
+        validate()
+      }
     }
+    validate()
     dialog(
       ctx,
       field.name,
       content,
       () => {
-        drafts.stage(row, field.name, original, nil.checked ? null : text.value)
+        const next = nil.checked ? null : editor.read()
+        drafts.stage(
+          row,
+          field.name,
+          original,
+          next !== null && next === baseline ? show(original) : next,
+        )
         if (!drafts.rows.has(row)) failed.delete(row)
         paint()
       },
       l.stage,
       anchor,
     )
-    text.onkeydown = (event) => {
-      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-        event.preventDefault()
-        text.closest('dialog')?.querySelector<HTMLButtonElement>('.primary')?.click()
-      }
+    const popup = content.closest('dialog')
+    popup?.addEventListener('close', () => lifetime.abort())
+    content.onkeydown = (event) => {
+      const target = event.target
+      if (
+        event.key !== 'Enter' ||
+        event.shiftKey ||
+        event.isComposing ||
+        !(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)
+      )
+        return
+      event.preventDefault()
+      if (!target.closest('.ref-picker'))
+        popup?.querySelector<HTMLButtonElement>('.primary')?.click()
     }
-    text.focus()
-    text.select()
+    control.focus()
+    if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement)
+      control.select()
   }
   function clipboard(
     row: number,

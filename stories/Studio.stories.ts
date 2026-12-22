@@ -186,23 +186,38 @@ export const WrappedFilters: Story = {
   },
 }
 
+async function openCell(canvasElement: HTMLElement, column: number) {
+  const root = canvasElement.querySelector('parker-studio')?.shadowRoot
+  const cell = await waitFor(() => {
+    // Count within the first row, since a narrow first paint omits later columns.
+    const row = root?.querySelector('[role=row]:not(.header)')
+    const target = row?.querySelectorAll('[role=gridcell]')[column]
+    if (!target) throw Error('Waiting for cell')
+    return target
+  })
+  cell.dispatchEvent(new MouseEvent('dblclick'))
+}
+
 export const InlineDraft: Story = {
   async play({ canvasElement }) {
     const root = canvasElement.querySelector('parker-studio')?.shadowRoot
-    const cell = await waitFor(() => {
-      const target = root?.querySelectorAll('[role=gridcell]')[1]
-      if (!target) throw Error('Waiting for cell')
-      return target
-    })
-    cell.dispatchEvent(new MouseEvent('dblclick'))
+    await openCell(canvasElement, 1)
     const editor = await waitFor(() => {
       const area = root?.querySelector('dialog textarea')
       if (!(area instanceof HTMLTextAreaElement)) throw Error('Waiting for inline editor')
       return area
     })
     editor.value = 'Pending title'
-    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
   },
+}
+
+export const InlineEnum: Story = {
+  play: ({ canvasElement }) => openCell(canvasElement, 2),
+}
+export const InlineDate: Story = {
+  args: { mode: 'dark' },
+  play: ({ canvasElement }) => openCell(canvasElement, 5),
 }
 
 export const MultipleResults: Story = {

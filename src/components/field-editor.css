@@ -1,0 +1,74 @@
+.field-editor,
+.array-items,
+.ref-picker[open] {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+.field-editor > :is(input:not([type="checkbox"]), textarea, select),
+.ref-picker input {
+  width: 100%;
+  min-width: 0;
+}
+.field-editor textarea {
+  resize: vertical;
+  min-height: 64px;
+}
+.field-editor button,
+.ref-picker summary {
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  justify-self: start;
+}
+.field-editor button {
+  padding: 3px 8px;
+}
+.field-editor [role="switch"] {
+  appearance: none;
+  border-radius: 20px;
+  width: 36px;
+  height: 21px;
+  padding: 2px;
+  margin: 0;
+  background: var(--muted);
+  cursor: pointer;
+}
+.field-editor [role="switch"]:checked {
+  background: var(--accent);
+}
+.field-editor [role="switch"]::before {
+  content: "";
+  display: block;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: white;
+}
+.field-editor [role="switch"]:checked::before {
+  transform: translateX(15px);
+}
+.array-items > div {
+  display: flex;
+  gap: 4px;
+}
+.array-items input {
+  flex: 1;
+}
+.ref-results {
+  max-height: 170px;
+  overflow: auto;
+}
+.ref-results button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  color: var(--ink);
+}
+.field-editor[inert] {
+  opacity: 0.65;
+}
+.inline-editor {
+  width: min(340px, 82vw);
+}

@@ -1,6 +1,6 @@
 import { strFromU8, unzipSync } from 'fflate'
 import { describe, expect, it, vi } from 'vitest'
-import { prettyJson } from '../src/components/field-editor'
+import { arrayItems, prettyJson } from '../src/components/field-editor'
 import { diskProjection } from '../src/dialects/disk'
 import { arrayParameter, fieldFromColumn } from '../src/dialects/fields'
 import { mysqlDetails, mysqlQuery, showCreate } from '../src/dialects/mysql-structure'
@@ -384,6 +384,10 @@ describe('field editor data', () => {
   })
   it('escapes array values and keeps null distinct from the string NULL', () => {
     expect(arrayParameter(['NULL', null, 'a,b', 'a"b', ''])).toBe('{"NULL",NULL,"a,b","a\\"b",""}')
+    for (const items of [[], ['NULL', null, 'a,b', 'a"b', '', 'c\\', 'line\nbreak']])
+      expect(arrayItems(arrayParameter(items))).toEqual(items)
+    for (const literal of ['{a,b}', '["a"]', '{{"a"},{"b"}}', 'text'])
+      expect(arrayItems(literal)).toBeUndefined()
   })
   it('preserves JSON tokens through formatting', () => {
     const text = '{"big":9007199254740993,"key":["{,}",1.00001,true],"key":null}'

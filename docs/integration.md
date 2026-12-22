@@ -152,7 +152,7 @@ The Data grid marks single-column foreign keys with a link icon. Use the link be
 
 Opening a relationship picker reads the first available `name`, `title`, `label` or `display_name` column in table order. Without a caption it displays the key. Searches match literal text in either field and show 20 records per page. Only the key is bound on save. Composite references use separate inputs. Restrict catalog and related table access in the host. Editing or duplicating a row with a primary key can fetch hidden columns by that key.
 
-Pass decimal and large integer values as strings. Boolean controls bind `1` or `0` as text, including for MySQL-family `tinyint(1)`. Timestamp-with-time-zone inputs use UTC. Supply raw JSON text to preserve numeric precision. A server reporting JSON as plain text gets a multiline editor. PostgreSQL array controls accept one-dimensional scalar arrays from the host and bind an escaped array literal. Unknown types use a text input. Database constraints remain authoritative.
+Pass decimal and large integer values as strings. Boolean controls bind `1` or `0` as text, including for MySQL-family `tinyint(1)`. Timestamp-with-time-zone inputs use UTC. Supply raw JSON text to preserve numeric precision. A server reporting JSON as plain text gets a multiline editor. PostgreSQL array controls accept one-dimensional scalar arrays from the host and bind an escaped array literal. Unknown types use a text input in the record form and a multiline editor inline. A boolean column holding a number other than 0 or 1 falls back to text. Database constraints remain authoritative.
 
 ## Table structure
 

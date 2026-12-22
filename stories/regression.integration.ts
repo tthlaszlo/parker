@@ -499,6 +499,18 @@ test('studio / inline draft and discard', async ({ page }) => {
   await expect(page.getByText('Save changes')).toBeHidden()
 })
 
+test('studio / inline typed editors', async ({ page }) => {
+  const dialog = page.getByRole('dialog')
+  await page.goto('/iframe.html?id=parker-studio--inline-enum&viewMode=story')
+  await dialog.getByLabel('status').selectOption('Archived')
+  await dialog.getByText('Stage change').click()
+  await expect(page.getByRole('gridcell').nth(2)).toHaveText('Archived')
+  await expect(page.getByText('Changed rows: 1')).toBeVisible()
+  await page.goto('/iframe.html?id=parker-studio--inline-date&viewMode=story')
+  await expect(dialog.locator('input[type=date]')).toHaveValue('2026-03-01')
+  expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+})
+
 test('studio / multiple results', async ({ page }) => {
   await page.goto('/iframe.html?id=parker-studio--multiple-results&viewMode=story')
   const output = page.locator('.output')

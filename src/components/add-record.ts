@@ -7,6 +7,7 @@ import { sqlLabels } from '../messages/sql'
 import { affectedRows } from '../transport'
 import css from './add-record.css?inline'
 import { fieldEditor } from './field-editor'
+import editorCss from './field-editor.css?inline'
 
 export function recordDialog(
   ctx: Context,
@@ -154,7 +155,7 @@ export function recordDialog(
     ctx.signal.removeEventListener('abort', remove)
     remove()
   }
-  dialog.append(el('style', css), heading, body, error, footer)
+  dialog.append(el('style', css + editorCss), heading, body, error, footer)
   ctx.root.append(dialog)
   dialog.showModal()
   entries.find(({ control }) => !control.disabled)?.control.focus()
