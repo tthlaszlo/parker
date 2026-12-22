@@ -1,7 +1,8 @@
 import { strFromU8, unzipSync } from 'fflate'
 import { describe, expect, it, vi } from 'vitest'
 import { arrayItems, prettyJson } from '../src/components/field-editor'
-import { cached } from '../src/core/catalog'
+import { cached, earlyColumns, openCatalog } from '../src/core/catalog'
+import type { Context } from '../src/core/ui'
 import { diskProjection } from '../src/dialects/disk'
 import { arrayParameter, fieldFromColumn } from '../src/dialects/fields'
 import { mysqlDetails, mysqlQuery, showCreate } from '../src/dialects/mysql-structure'
@@ -605,4 +606,152 @@ it('loads rows once and keeps the most recently used entries within the limit', 
     expect(await cached(cache, key, load, 2)).toEqual(key === 'empty' ? [] : [[key]])
   expect(load.mock.calls.flat()).toEqual(['a', 'b', 'c', 'empty', 'empty'])
   expect([...cache.keys()]).toEqual(['a', 'c'])
+})
+
+describe('catalog', () => {
+  const row = (name: string) => ['main', name, 'BASE TABLE']
+  /** Opens a MariaDB catalog in pages of two, answered by the given function. */
+  function open(answer: (offset: number, sql: string) => unknown, state = new Map()) {
+    const controller = new AbortController()
+    const config = {
+      dialect: 'mariadb' as const,
+      batchSizes: { tables: 2 },
+      queryFn: async (sql: string) =>
+        answer(Number(/OFFSET (\d+)/.exec(sql)?.[1]), sql) as unknown[][],
+    }
+    const fail = vi.fn()
+    const { signal } = controller
+    const context = { state, signal, config, fail, send: transport(config, signal) }
+    const catalog = openCatalog(context as unknown as Context, dialect(config), 2)
+    return { catalog, fail, state, controller }
+  }
+
+  it('lists a table once when pages shift and keeps its object', async () => {
+    const pages: Record<number, unknown[][]> = { 0: [row('a'), row('b')], 2: [row('b'), row('c')] }
+    const { catalog } = open((offset) => pages[offset] ?? [])
+    await catalog.ready
+    const [, b] = catalog.tables
+    expect(await catalog.whole()).toBe(true)
+    expect(catalog.tables.map((table) => table.name)).toEqual(['a', 'b', 'c'])
+    expect(catalog.tables[1]).toBe(b)
+  })
+
+  it('expects missing tables only from the listed database', async () => {
+    let release = (_: unknown[][]) => {}
+    const rest = new Promise<unknown[][]>((resolve) => {
+      release = resolve
+    })
+    const { catalog } = open((offset) => (offset ? rest : [row('a'), row('b')]))
+    await catalog.ready
+    expect(catalog.has({ schema: 'main', name: 'z' })).toBe(true)
+    // Opening by name would show the table of the same name in the current database.
+    expect(catalog.has({ schema: 'other', name: 'a' })).toBe(false)
+    release([])
+    await catalog.whole()
+    expect(catalog.has({ schema: 'main', name: 'z' })).toBe(false)
+  })
+
+  it('reports a late failure once, keeps the tables and starts again on demand', async () => {
+    let broken = true
+    const { catalog, fail, state } = open((offset) => {
+      if (offset && broken) throw Error('Fixture failed')
+      return offset ? [] : [row('a'), row('b')]
+    })
+    await catalog.ready
+    expect(await catalog.whole()).toBe(false)
+    expect(catalog.status).toBe('failed')
+    expect(catalog.tables).toHaveLength(2)
+    expect(fail).toHaveBeenCalledTimes(1)
+    broken = false
+    expect(await catalog.whole()).toBe(true)
+    expect(catalog.status).toBe('complete')
+    expect(JSON.parse(state.get('catalog')).rows).toHaveLength(2)
+  })
+
+  it('rejects the first page without a second report', async () => {
+    const { catalog, fail } = open(() => {
+      throw Error('Fixture failed')
+    })
+    await expect(catalog.ready).rejects.toThrow('Fixture failed')
+    expect(fail).not.toHaveBeenCalled()
+  })
+
+  it('stays silent and uncached after an abort', async () => {
+    const { catalog, fail, state, controller } = open((offset) =>
+      offset ? new Promise((resolve) => setTimeout(resolve, 5, [])) : [row('a'), row('b')],
+    )
+    await catalog.ready
+    controller.abort()
+    expect(await catalog.whole()).toBe(false)
+    expect(fail).not.toHaveBeenCalled()
+    expect(state.get('catalog')).toBe('')
+  })
+
+  const names = 'field dtype nullable default_value pk native_type automatic enum_values'.split(' ')
+  const fields = [...names, 'reference_info', 'owner_schema', 'owner_name']
+  const column = ['id', 'int', 'NO', null, 1, 'int', 0, null, null]
+  const object = (row: unknown[], keys = fields) =>
+    Object.fromEntries(
+      fields.map((key, i) => [key, row[i]]).filter(([key]) => keys.includes(key as string)),
+    )
+  const owned = [...column, 'main', 'a']
+  const five = [...fields.slice(0, 5), 'owner_schema', 'owner_name']
+  for (const [shape, answer, used] of [
+    ['positional rows', [owned], true],
+    ['object rows', [object(owned)], true],
+    ['only the original fields and the owner', [object(owned, five)], true],
+    ['structured rows', { columns: fields, rows: [owned] }, true],
+    ['another table', [[...column, 'main', 'b']], false],
+    ['the same name in another schema', [[...column, 'other', 'a']], false],
+    ['mixed owners', [owned, [...column, 'main', 'b']], false],
+    ['no owner', [column], false],
+    ['object rows without an owner', [object(column)], false],
+    ['catalog rows', [{ ns: 'main', entity: 'a', kind: 'BASE TABLE' }], false],
+    ['no rows', [], false],
+    ['nothing', undefined, false],
+    ['null rows', [null], false],
+  ] as const)
+    it(`${used ? 'uses' : 'ignores'} early columns answered with ${shape}`, async () => {
+      const db = dialect({ dialect: 'mariadb' })
+      const first = { schema: 'main', name: 'a' }
+      const read = earlyColumns(async () => answer as never, db, 250)
+      const load = vi.fn(async () => [['read again']])
+      const rows = await read(first, first, load)
+      expect(load).toHaveBeenCalledTimes(used ? 0 : 1)
+      if (used) expect(rows[0].slice(0, 5)).toEqual(column.slice(0, 5))
+      else expect(rows).toEqual([['read again']])
+    })
+
+  it('continues a full early page and ignores an early statement that cannot be built', async () => {
+    const first = { schema: 'main', name: 'a' }
+    const load = vi.fn(async (_table: unknown, rows: unknown[][] = []) => [...rows, ['next']])
+    const db = dialect({ dialect: 'mariadb' })
+    const read = earlyColumns(async () => [column], db, 1, first)
+    expect(await read(first, first, load)).toEqual([column, ['next']])
+    const custom = dialect({ dialect: 'mariadb', parameters: { style: 'custom' } })
+    const broken = earlyColumns(async () => [column], custom, 1, first)
+    expect(await broken(first, first, load)).toEqual([['next']])
+  })
+
+  for (const [style, expected] of [
+    ['qmark', '?'],
+    ['format', '%s'],
+    ['numbered', '$1'],
+    ['named', ':p1'],
+  ] as const)
+    it(`binds the table lookup with ${style} parameters`, () => {
+      const db = dialect({
+        dialect: 'postgresql',
+        parameters: { style, escapePercent: style === 'format' },
+      })
+      const table = { schema: 'Sales "x"', name: "o'%" }
+      const { sql, params } = db.tables(0, 1, '', table)
+      expect(sql).toContain(`table_schema=${expected}`)
+      expect(sql).toContain(style === 'format' ? "'pg_toast%%'" : "'pg_toast%'")
+      expect(sql).not.toContain("o'")
+      expect(Object.values(params ?? {})).toEqual([table.schema, table.name])
+      // Statements without values are sent as they are.
+      expect(db.columns().sql).toContain("'pg_toast%'")
+      expect(Object.values(db.columns().params ?? {})).toEqual([])
+    })
 })

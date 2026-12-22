@@ -44,6 +44,7 @@ const common = {
   loadingRows: 'Loading rows',
   loadingKeys: 'Loading keys',
   listingTables: 'Loading the rest of the tables…',
+  waitingTables: 'Continuing when all tables are listed…',
   partialTables: 'The table list is incomplete.',
   retryTables: 'Retry table list',
   connecting: 'Preparing workspace',

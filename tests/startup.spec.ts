@@ -52,6 +52,8 @@ async function connect(page: Page, { hold = [], owner = 'a0', batchSizes }: Opti
             listed.slice(Number(offset), Number(offset) + Number(size)).map(row),
           ]
         }
+        if (sql.includes('information_schema.statistics'))
+          return ['indexes', [['a0_index', 'id', 0]]]
         const table = /FROM `main`\.`(\w+)`/.exec(sql)?.[1] ?? ''
         return [`rows ${table}`, [[`${table} row`]]]
       }
@@ -193,24 +195,27 @@ test('opens the last table before the catalog lists it', async ({ page }) => {
   await expect(page.getByText('Tables (595)')).toBeVisible()
   await pick(page, 't400')
   await expect(cell(page, 't400')).toBeVisible()
+  // A list under the pointer would stay in place.
+  await page.mouse.move(0, 0)
   await update(page, { log: [], hold: ['catalog 0', 'catalog 250'] })
   await restart(page)
-  await expect.poll(() => read(page, 'log')).toEqual(['catalog 0', 'columns t400'])
+  // The lookup does not wait for the first page either.
+  await expect.poll(() => read(page, 'log')).toEqual(['catalog 0', 'columns t400', 'lookup t400'])
   await release(page, 'catalog 0')
   await expect(cell(page, 't400')).toBeVisible()
   await expect(page.locator('main .toolbar strong.mono')).toHaveText('t400')
   expect(await read(page, 'log')).toEqual([
     'catalog 0',
     'columns t400',
-    'catalog 250',
     'lookup t400',
+    'catalog 250',
     'rows t400',
   ])
   await release(page, 'catalog 250')
   await expect(note(page)).toHaveCount(0)
-  await page.getByLabel('Search tables').fill('t400')
+  // The untouched sidebar shows the open table once it is listed.
+  await expect(table(page, 't400')).toBeInViewport()
   await expect(table(page, 't400')).toHaveClass(/active/)
-  await page.getByLabel('Search tables').fill('')
 
   // A table that no longer exists gives way to the first one.
   await update(page, { log: [], dropped: ['t400'] })
@@ -277,9 +282,70 @@ test('opens a history entry once the list reaches it', async ({ page }) => {
   await update(page, { hold: ['catalog 250'] })
   await restart(page)
   await expect(cell(page, 'a0')).toBeVisible()
-  await page.getByRole('button', { name: 'Forward', exact: true }).click()
+  const forward = page.getByRole('button', { name: 'Forward', exact: true })
+  await forward.click()
+  await expect(note(page)).toHaveText('Continuing when all tables are listed…')
   await release(page, 'catalog 250')
   await expect(cell(page, 't400')).toBeVisible()
+
+  // Work started while waiting stays in place.
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await expect(cell(page, 'a0')).toBeVisible()
+  await update(page, { hold: ['catalog 250'] })
+  await restart(page)
+  await expect(cell(page, 'a0')).toBeVisible()
+  await forward.click()
+  await page.getByRole('button', { name: 'Sort by', exact: true }).click()
+  await expect(page.locator('dialog')).toBeVisible()
+  await release(page, 'catalog 250')
+  await expect(note(page)).toHaveCount(0)
+  await expect(cell(page, 'a0')).toBeVisible()
+  await expect(page.locator('dialog')).toBeVisible()
+})
+
+test('looks the last table up only when the first page left it out', async ({ page }) => {
+  await connect(page)
+  await expect(page.getByText('Tables (595)')).toBeVisible()
+  await pick(page, 't007')
+  await expect(cell(page, 't007')).toBeVisible()
+  await update(page, { log: [] })
+  await restart(page)
+  await expect(cell(page, 't007')).toBeVisible()
+  await expect(note(page)).toHaveCount(0)
+  expect((await read(page, 'log')).sort()).toEqual([
+    'catalog 0',
+    'catalog 250',
+    'columns t007',
+    'rows t007',
+  ])
+})
+
+test('a failed background list leaves a loading section alone', async ({ page }) => {
+  await connect(page, { hold: ['catalog 250', 'indexes'] })
+  await expect(cell(page, 'a0')).toBeVisible()
+  await page.getByRole('button', { name: 'Structure', exact: true }).click()
+  await page.getByRole('button', { name: 'Indexes', exact: true }).click()
+  await release(page, 'catalog 250', true)
+  await expect(note(page)).toContainText('The table list is incomplete.')
+  await release(page, 'indexes')
+  await expect(page.getByText('a0_index')).toBeVisible()
+})
+
+test('an action that needs every table lists them again after a failure', async ({ page }) => {
+  await connect(page, { hold: ['catalog 250'] })
+  await expect(cell(page, 'a0')).toBeVisible()
+  await release(page, 'catalog 250', true)
+  await expect(note(page)).toContainText('The table list is incomplete.')
+  await update(page, { hold: ['catalog 250'] })
+  await page.getByRole('button', { name: 'Structure', exact: true }).click()
+  await page.getByRole('button', { name: 'Create view', exact: true }).click()
+  await release(page, 'catalog 250', true)
+  await expect(note(page)).toContainText('The table list is incomplete.')
+  await expect(page.locator('dialog')).toHaveCount(0)
+  // Each failure is reported once, also when an action waited for the list.
+  expect(await read(page, 'errors')).toHaveLength(2)
+  await page.getByRole('button', { name: 'Create view', exact: true }).click()
+  await expect(page.locator('dialog select option', { hasText: 't599' })).toBeAttached()
 })
 
 test('summarizes the schema only with the whole list', async ({ page }) => {

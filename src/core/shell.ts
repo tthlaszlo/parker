@@ -146,7 +146,7 @@ export function shell(ctx: Context, kv: boolean, consoleMode: boolean, reload: (
           open.disabled = true
           try {
             const text = await summary()
-            if (!list.isConnected || ctx.signal.aborted) return
+            if (text === undefined || !list.isConnected || ctx.signal.aborted) return
             const content = el('div')
             const copy = button(l.copySchema, () =>
               ctx.run(async () => {
@@ -164,7 +164,19 @@ export function shell(ctx: Context, kv: boolean, consoleMode: boolean, reload: (
       )
       list.append(open)
       const sql = ctx.schemaSql
-      if (sql) list.append(button(l.schemaSql, () => ctx.run(() => sql(list))))
+      if (sql) {
+        const copy = button(l.schemaSql, () =>
+          ctx.run(async () => {
+            copy.disabled = true
+            try {
+              await sql(list)
+            } finally {
+              copy.disabled = false
+            }
+          }),
+        )
+        list.append(copy)
+      }
     }
     list.append(
       button(l.reload, reload),

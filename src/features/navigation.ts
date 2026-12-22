@@ -1,11 +1,6 @@
-import {
-  appendRows,
-  type Catalog,
-  listingNote,
-  type Relation,
-  rememberTable,
-} from '../core/catalog'
+import type { Catalog, Relation } from '../core/catalog'
 import { decorate, icon, tool } from '../core/icons'
+import { appendRows, listingNote, redraw } from '../core/table-list'
 import { bar, button, type Context, dialog, el, input, select } from '../core/ui'
 import type { Table } from '../dialects/sql'
 import { format, labels } from '../messages'
@@ -30,6 +25,7 @@ export function navigation(
   const { tables } = catalog
   // May be listed later than it opens.
   let current: Relation | undefined
+  let unlisted = false
   // The latest requested table, which may still be waiting for the list.
   let request = 0
   const trail: string[] = JSON.parse(state.get('trail') ?? '[]')
@@ -39,7 +35,8 @@ export function navigation(
     const name = label(table)
     current = table
     active = name
-    rememberTable(state, table)
+    catalog.remember(table)
+    unlisted = !tables.includes(table)
     if (pos !== undefined) index = pos
     if (trail[index] !== name) {
       trail.splice(index + 1, trail.length, name)
@@ -62,14 +59,14 @@ export function navigation(
   function open(name: string, pos?: number) {
     const table = tables.find((t) => label(t) === name) ?? (name === active ? current : undefined)
     if (!table) {
+      if (catalog.status === 'complete') return
       const token = ++request
-      if (!catalog.complete)
-        void catalog.whole().then(
-          () => {
-            if (token === request && !ctx.signal.aborted) open(name, pos)
-          },
-          () => {},
-        )
+      void catalog.whole().then((listed) => {
+        // A later choice wins, and work started in the meantime must not disappear.
+        if (!listed || token !== request) return
+        if (ctx.root.matches('[data-dirty]') || ctx.root.querySelector('dialog[open]')) return
+        open(name, pos)
+      })
       return
     }
     choose(table, pos)
@@ -176,7 +173,8 @@ export function navigation(
     }
     if (!term && !type) list.append(...extras)
     // An incomplete list cannot tell that nothing matches.
-    if (!groups.size && tables.length && catalog.complete) list.append(el('p', l.noMatches))
+    if (!groups.size && tables.length && catalog.status === 'complete')
+      list.append(el('p', l.noMatches))
     list.scrollTop = scrollTop
   }
   search.oninput = () => {
@@ -184,8 +182,16 @@ export function navigation(
     draw()
   }
   draw()
-  catalog.follow(list, draw)
-  list.querySelector('.active')?.scrollIntoView({ block: 'nearest' })
+  const reveal = () => list.querySelector('.active')?.scrollIntoView({ block: 'nearest' })
+  reveal()
+  catalog.listen((grown) => {
+    if (!grown) return
+    redraw(list, draw)
+    if (!unlisted || !current || !tables.includes(current)) return
+    unlisted = false
+    // Shows the open table once it is listed, unless the list is in use.
+    if (!list.scrollTop && !list.matches(':hover, :focus-within')) reveal()
+  })
   const back = tool('left', l.back, () => open(trail[index - 1], index - 1))
   const forward = tool('right', l.forward, () => open(trail[index + 1], index + 1))
   const history = tool('history', l.recent, () => {

@@ -48,17 +48,19 @@ export async function mount(workspace: Context) {
   const wanted = state.get('table')
   const last = lastTable(state)
   const saved = last && label(last) === wanted ? last : undefined
-  let early: ReturnType<typeof earlyColumns> | undefined
   const batch = limit(c.batchSizes?.tables, 250)
-  const catalog = await openCatalog(workspace, db, batch, () => {
-    if (saved || !wanted)
-      early = earlyColumns(workspace.send, db.columns(saved), columnBatch, saved)
-  })
+  const catalog = openCatalog(workspace, db, batch)
+  const { tables } = catalog
+  // These reads travel with the first catalog page.
+  const fresh = catalog.status !== 'complete'
+  const early =
+    fresh && (saved || !wanted) ? earlyColumns(workspace.send, db, columnBatch, saved) : undefined
+  const lookup = fresh && saved?.late ? catalog.find(saved) : undefined
+  await catalog.ready
   if (!main.querySelector('.loading')) return
   workspace.root.querySelector('.startup')?.remove()
-  const { tables } = catalog
-  let initial =
-    tables.find((x) => label(x) === wanted) ?? (catalog.complete || !wanted ? tables[0] : undefined)
+  let initial = tables.find((t) => label(t) === wanted)
+  if (!wanted || catalog.status === 'complete') initial ??= tables[0]
   const ddl = !flags?.readOnly && !flags?.schemaReadOnly && flags?.schemaEditor !== false
   const extras: HTMLElement[] = []
   if (c.dialect === 'postgresql') {
@@ -138,15 +140,14 @@ export async function mount(workspace: Context) {
       pending?.remove()
     }
   }
-  if (!initial && !catalog.complete) {
+  if (!initial && catalog.status !== 'complete') {
     if (create) create.disabled = true
     tableLoader(workspace, saved?.name ?? wanted ?? '')
-    initial = await catalog.restore(
-      workspace.send,
-      (t) => db.tables(0, 1, '', t),
-      saved,
-      (t) => label(t) === wanted,
-    )
+    initial = saved && (await (lookup ?? catalog.find(saved)))
+    if (!initial && !chosen) {
+      await catalog.whole()
+      initial = tables.find((t) => label(t) === wanted) ?? tables[0]
+    }
     // A table picked in the meantime wins.
     if (chosen || workspace.signal.aborted) return
     if (initial) choose(initial)
@@ -168,9 +169,10 @@ export async function mount(workspace: Context) {
     const openSchema = (action: SchemaAction) => () =>
       run(async () => {
         // These forms offer every table.
-        if (!['createTable', 'dropTable', 'truncateTable'].includes(action)) await catalog.whole()
+        const listed = !['createTable', 'dropTable', 'truncateTable'].includes(action)
+        if (listed && !(await catalog.whole())) return
         const { editSchema } = await import('./schema')
-        if (ctx.root.querySelector('dialog[open]')) return
+        if (ctx.signal.aborted || ctx.root.querySelector('dialog[open]')) return
         editSchema(
           ctx,
           action,
@@ -200,7 +202,7 @@ export async function mount(workspace: Context) {
       keys = meta.filter((r) => Number(r[4]) === 1).map((r) => String(r[0]))
     if (flags?.export !== false)
       workspace.schemaSql = async (list) => {
-        await catalog.whole()
+        if (!(await catalog.whole())) return
         const { schemaSql } = await import('./schema-sql')
         if (!ctx.signal.aborted && list.isConnected)
           await schemaSql(
@@ -213,7 +215,7 @@ export async function mount(workspace: Context) {
           )
       }
     workspace.schemaSummary = async () => {
-      await catalog.whole()
+      if (!(await catalog.whole())) return
       const entries = []
       for (const table of tables) {
         const columns = table === selectedTable ? meta : await loadColumns(table)
@@ -561,7 +563,7 @@ export async function mount(workspace: Context) {
                 tools,
                 query,
                 link,
-                c.dialect === 'mariadb' && (!catalog.complete || tables.length > 1000),
+                c.dialect === 'mariadb' && (catalog.status !== 'complete' || tables.length > 1000),
               )
           })
         } else {

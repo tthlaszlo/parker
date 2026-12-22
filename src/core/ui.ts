@@ -11,10 +11,13 @@ export type Context = {
   send: ReturnType<typeof transport>
   signal: AbortSignal
   run: (action: Action) => void
+  /** Reports a background failure without touching what the main view is loading. */
+  fail: (reason: unknown) => void
   state: Map<string, string>
   console: (initial?: Statement) => void
   schemaSql?: (list: HTMLElement) => Promise<void>
-  schemaSummary?: () => Promise<string>
+  /** Undefined when the table list fails, which is reported on its own. */
+  schemaSummary?: () => Promise<string | undefined>
   progress: (step: number) => void
   refresh: () => void
 }
