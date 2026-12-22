@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Made the sidebar usable as soon as the first catalog page arrives, with the rest listed in the background behind a status line and a retry. The first table's columns are read along with the catalog, and the last opened table opens without waiting for the full list. Without `batchSizes.tables`, the pages after the first hold 100,000 tables.
+- Loaded **Structure** sections in parallel, so it takes about as long as the slowest read. On MariaDB, **Referenced by** now searches the current database and offers **Search other databases** for the rest.
 - Sent the first query about one request round trip sooner after loading, by shipping the shared modules as one `core` file and requesting the grid together with the tables view. Copy the whole `dist` directory when updating.
 - Opened the SQL editor without delay on very large catalogs. Above 2,000 distinct table names, they complete by prefix.
 - Showed known columns at once and skeletons for the other sections while **Structure** loads, and kept column names on one line.

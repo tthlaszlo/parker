@@ -4,6 +4,7 @@ import type { inlineLabels } from './inline.js'
 import type { keyLabels } from './keys.js'
 import type { schemaLabels } from './schema.js'
 import type { sqlLabels } from './sql.js'
+import type { structureLabels } from './structure.js'
 
 const common = {
   nullable: 'Nullable',
@@ -93,6 +94,7 @@ const counts = {
 type Text = typeof common &
   typeof inlineLabels &
   typeof sqlLabels &
+  typeof structureLabels &
   typeof schemaLabels &
   typeof keyLabels &
   typeof consoleLabels &

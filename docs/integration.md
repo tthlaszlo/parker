@@ -156,11 +156,11 @@ Pass decimal and large integer values as strings. Boolean controls bind `1` or `
 
 ## Table structure
 
-Opening **Structure** on a table loads columns, constraints, indexes and incoming foreign keys through the configured transport. Return the selected aliases or positional values in order. A failed section reports through onError with operation `structure`. Other sections remain available. Click a column name to copy it or a table under **Referenced by** to browse it.
+Opening **Structure** on a table loads columns, constraints, indexes and incoming foreign keys through the configured transport. Return the selected aliases or positional values in order. Parker sends the reads for all sections at once, at most six per visit, and fills each section when its own answer arrives. Allow concurrent reads in your adapter, or queue them there: a single PostgreSQL connection does not accept overlapping queries. A large section still loads its batches one after another. A failed section reports through onError with operation `structure`. Other sections remain available. Click a column name to copy it or a table under **Referenced by** to browse it.
 
 - PostgreSQL reads `pg_catalog` and also displays row security and policies. The DDL preview reconstructs visible columns, named constraints and standalone indexes. It omits policies, grants, partitioning and storage settings.
 - MySQL 8.4 and MariaDB 11.4 read `information_schema` and display the server's `SHOW CREATE TABLE` result. If your adapter filters statements, allow this read for authorized tables. Return the table name and definition in the native two-column result.
-- MariaDB opens every table to find incoming foreign keys. With more than 1,000 tables, **Referenced by** waits for **Find references**. Other metadata reads name the table explicitly, so the same schema and table pair can appear several times in the parameters.
+- MariaDB opens every table of a database to find incoming foreign keys in it. **Referenced by** therefore searches only the database of the open table and says so. **Search other databases** adds references from the other databases visible to the account, which opens all their tables and can be slow on large servers. With more than 1,000 tables in the current database, the first search waits for **Find references** too. Both searches bind the referenced schema and table first, like MySQL, and then the current schema again. Other metadata reads also name the table explicitly, so the same value can appear several times in the parameters. MySQL and PostgreSQL always search completely.
 
 Parker never executes the displayed DDL. Views retain on-demand index and foreign key lookup.
 

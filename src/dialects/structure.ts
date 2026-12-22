@@ -20,11 +20,14 @@ export function catalogSection(
   t: Table,
   key: Section,
   size: number,
+  // MariaDB only: incoming references from the other databases instead of the table's own.
+  others = false,
 ) {
   if (engine !== 'postgresql' && key !== 'rowSecurity' && key !== 'policies') {
     return {
       fields: mysqlNames[key],
-      statement: (offset: number) => mysqlQuery(db, t, key, size, offset, engine === 'mariadb'),
+      statement: (offset: number) =>
+        mysqlQuery(db, t, key, size, offset, engine === 'mariadb', others),
       format: (rows: unknown[][]) => mysqlDetails(db, key, rows),
     }
   }

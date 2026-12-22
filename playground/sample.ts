@@ -145,8 +145,11 @@ export function sample(extended = false) {
         on_update: 'CASCADE',
         on_delete: 'CASCADE',
       }
-      if (sql.includes('WHERE k.referenced_table_schema'))
-        return extended && entity === 'teams' ? [fk] : []
+      if (sql.includes('WHERE k.referenced_table_schema')) {
+        if (!extended || entity !== 'teams') return []
+        // MariaDB searches other databases in a separate query.
+        return [sql.includes('k.table_schema<>') ? { ...fk, source_schema: 'archive' } : fk]
+      }
       if (entity === 'teams') return [base]
       return [
         base,
