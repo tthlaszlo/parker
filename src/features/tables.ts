@@ -106,6 +106,7 @@ export async function mount(workspace: Context) {
   async function switchTable(table?: Relation) {
     controller?.abort()
     controller = new AbortController()
+    if (table) catalog.yieldTo(table)
     const signal = AbortSignal.any([controller.signal, workspace.signal])
     const ctx: Context = {
       ...workspace,
@@ -194,7 +195,7 @@ export async function mount(workspace: Context) {
     ctx.progress(2)
     const meta = selectedTable
       ? await cached(columnCache, selectedTable, (table) =>
-          early ? early(table, tables[0], loadColumns) : loadColumns(table),
+          catalog.race(table, early ? early(table, tables[0], loadColumns) : loadColumns(table)),
         )
       : []
     ctx.signal.throwIfAborted()
@@ -371,6 +372,7 @@ export async function mount(workspace: Context) {
       }
       if (!main.contains(pending)) return
       state.set(pref, JSON.stringify(filters))
+      catalog.preload()
       const { columns, rows } = result
       const data = rows.slice(0, size)
       const visible = layout.filter((n) => columns.includes(n)).filter((n) => !hidden.has(n))

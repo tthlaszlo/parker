@@ -7,6 +7,7 @@ import mysql from 'mysql2/promise'
 import pg from 'pg'
 import { dialect } from '../src/dialects/sql'
 import { catalogSection } from '../src/dialects/structure'
+import { preloadedColumns, preloadStatement } from '../src/features/preload'
 import type { RequestBody, Statement } from '../src/types'
 
 const images = { mariadb: 'mariadb:11.4', mysql: 'mysql:8.4', postgresql: 'postgres:17-alpine' }
@@ -163,6 +164,7 @@ for (const engine of Object.keys(images) as Engine[]) {
           db.columns(target),
           catalogSection(db, engine, target, 'constraints', 250).statement(0),
           catalogSection(db, engine, target, 'indexes', 250).statement(0),
+          preloadStatement(db, [target, { schema: 'fixture', name: 'links' }]),
         ]) {
           const plan = JSON.stringify((await query({ sql: `EXPLAIN ${sql}`, params })).rows)
           expect(plan).toContain('Scanned 0 databases')
@@ -465,6 +467,22 @@ for (const engine of Object.keys(images) as Engine[]) {
       await remove()
       await expect(page.getByRole('alert')).toContainText('Records not found for deletion: 1')
       await expect(cells).toHaveText(['9', 'Engineering'])
+
+      // Columns read ahead for several tables match the single-table read, row for row.
+      for (const columns of [250, 2]) {
+        const db = dialect({ dialect: engine, batchSizes: { columns } })
+        const listed = (await query(db.tables(0, 25))).rows as string[][]
+        const targets = listed.map(([schema, name]) => ({ schema, name }))
+        for (const name of ['entries', 'links', 'summary', 'tasks', 'part_names'])
+          expect(targets.map((t) => t.name)).toContain(name)
+        const { rows } = await query(preloadStatement(db, targets))
+        const found = preloadedColumns(rows as unknown[][], targets, columns)
+        for (const target of targets) {
+          const single = (await query(dialect({ dialect: engine }).columns(target))).rows
+          // Tables that fill a page are left to the normal read.
+          expect(found.get(target)).toEqual(single.length < columns ? single : undefined)
+        }
+      }
     })
   })
 }

@@ -62,6 +62,7 @@ async function connect(page: Page, { hold = [], owner = 'a0', batchSizes }: Opti
           dialect: 'mariadb',
           databaseId: 'startup',
           batchSizes,
+          features: { columnPreload: false },
           onError: (error: Error) => host.errors.push(error.message),
           queryFn: async (sql: string, params: unknown[], { signal }: { signal: AbortSignal }) => {
             const [name, result] = answer(sql, params)

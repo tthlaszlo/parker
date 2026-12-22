@@ -42,5 +42,6 @@ for (const name of [
   'files',
   'create-csv',
   'xlsx',
+  'preload',
 ])
   if (seen.has(chunk(name))) throw Error(`Eager module: ${name}`)

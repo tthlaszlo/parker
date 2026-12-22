@@ -394,7 +394,10 @@ export const CellClipboard: Story = {
   async play({ canvasElement }) {
     const root = canvasElement.querySelector('parker-studio')?.shadowRoot
     const cell = await waitFor(() => {
-      const target = root?.querySelectorAll('[role=gridcell]')[1]
+      // Found by text, because the grid draws fewer columns until it has been measured.
+      const target = Array.from(root?.querySelectorAll('[role=gridcell]') ?? []).find(
+        (node) => node.textContent === 'Field Notes 1',
+      )
       if (!target) throw Error('Waiting for cell')
       return target
     })

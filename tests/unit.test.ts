@@ -11,6 +11,7 @@ import { schemaDialect } from '../src/dialects/schema'
 import { dialect } from '../src/dialects/sql'
 import { inspectQuery, preview } from '../src/dialects/structure'
 import { commands } from '../src/features/keys'
+import { keepPreloaded, preloadedColumns, preloadStatement } from '../src/features/preload'
 import { streamExport } from '../src/features/stream'
 import { xlsx } from '../src/features/xlsx'
 import { format, localize } from '../src/messages'
@@ -879,4 +880,83 @@ describe('console text', () => {
     it(`may change the schema with ${JSON.stringify(sql)}`, () => {
       expect(keepsSchema(sql)).toBe(false)
     })
+})
+
+describe('column preload', () => {
+  const targets = Array.from({ length: 25 }, (_, i) => ({ schema: 's', name: `t${i}` }))
+  const row = (name: string, position: number, total: number, flag: unknown = 0) => [
+    ...[`c${position}`, 'int', 'NO', null, flag, 'int', flag, null, null],
+    ...['s', name, position, total],
+  ]
+
+  it('numbers the parameters of every table for each placeholder style', () => {
+    for (const [engine, each] of [
+      ['mariadb', 8],
+      ['mysql', 8],
+      ['postgresql', 2],
+    ] as const)
+      for (const style of ['qmark', 'numbered', 'named', 'format', 'custom'] as const) {
+        const { sql, params } = preloadStatement(
+          dialect({
+            dialect: engine,
+            parameters: { style, escapePercent: true, placeholder: (i) => `{${i}}` },
+          }),
+          targets,
+        )
+        const values = Object.values(params ?? [])
+        expect(values).toHaveLength(25 * each)
+        const found = sql.match(/\?|\$\d+|:p\d+|(?<!%)%s|\{\d+\}/g) ?? []
+        expect(found).toHaveLength(values.length)
+        if (style !== 'qmark' && style !== 'format')
+          expect(found.map((mark) => Number(mark.replace(/\D/g, '')))).toEqual(
+            values.map((_, i) => i + 1),
+          )
+        expect(sql).toMatch(/^SELECT /)
+        expect(sql.split(' UNION ALL ')).toHaveLength(25)
+        expect(sql.match(/ LIMIT 250 OFFSET 0\)/g)).toHaveLength(25)
+        if (engine !== 'postgresql') expect(sql).toContain("'%%auto_increment%%'")
+      }
+  })
+
+  it('splits the answer by table, in column order, and leaves out incomplete tables', () => {
+    const group = targets.slice(0, 4)
+    const rows = [
+      row('t0', 2, 2),
+      // Cut short by the host, and a full page.
+      row('t1', 1, 2),
+      row('t2', 1, 3),
+      row('t2', 2, 3),
+      row('t2', 3, 3),
+      row('t0', 1, 2, '1'),
+    ]
+    const found = preloadedColumns(rows, group, 3)
+    expect([...found.keys()]).toEqual([group[0]])
+    expect(found.get(group[0])).toEqual([
+      ['c1', 'int', 'NO', null, 1, 'int', 1, null, null],
+      ['c2', 'int', 'NO', null, 0, 'int', 0, null, null],
+    ])
+    expect(preloadedColumns([], group, 3).size).toBe(0)
+    for (const odd of [[row('other', 1, 1)], [row('t0', 1, 1).slice(0, 9)]])
+      expect(() => preloadedColumns(odd, group, 3)).toThrow()
+  })
+
+  it('keeps preloaded columns without pushing out opened ones', async () => {
+    const rows = [[1]]
+    const cache = new Map(Array.from({ length: 199 }, (_, i) => [`opened ${i}`, rows]))
+    keepPreloaded(
+      cache,
+      new Map([
+        ['opened 0', [[2]]],
+        ['first', rows],
+        ['second', rows],
+      ]),
+    )
+    expect(cache.size).toBe(200)
+    expect(cache.get('opened 0')).toBe(rows)
+    expect(cache.has('second')).toBe(false)
+    // The preloaded entry is the first to go.
+    await cached(cache, 'next', async () => rows)
+    expect(cache.has('first')).toBe(false)
+    expect(cache.has('opened 0')).toBe(true)
+  })
 })

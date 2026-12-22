@@ -1,4 +1,5 @@
 import type { dialect, Table } from '../dialects/sql'
+import type { Preload } from '../features/preload'
 import { normalize, transport } from '../transport'
 import type { Statement } from '../types'
 import type { Context } from './ui'
@@ -42,13 +43,14 @@ export function setDiskUsage(state: Session, enabled: boolean) {
   if (enabled !== (state.get('diskUsage') === 'true')) state.forget()
   state.set('diskUsage', String(enabled))
 }
+// Bounds memory on databases with thousands of tables.
+export const columnLimit = 200
 /** Loads rows once per key and keeps the most recently used entries. Empty results are not kept. */
 export async function cached<K>(
   cache: Map<K, unknown[][]>,
   key: K,
   load: (key: K) => Promise<unknown[][]>,
-  // Bounds memory on databases with thousands of tables.
-  limit = 200,
+  limit = columnLimit,
 ) {
   const rows = cache.get(key) ?? (await load(key))
   cache.delete(key)
@@ -60,7 +62,7 @@ export async function cached<K>(
   return rows
 }
 const catalogFields = ['ns', 'entity', 'kind', 'disk_bytes']
-const columnFields = [
+export const columnFields = [
   'field',
   'dtype',
   'nullable',
@@ -175,6 +177,8 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
   const tables: Relation[] = []
   // Columns of recently opened tables. Row data is never kept.
   const columns = new Map<Relation, unknown[][]>()
+  // Tables whose columns were requested ahead of time, which caps those requests.
+  const preloaded = new Set<Relation>()
   const listeners: ((grown: boolean) => void)[] = []
   // 'waiting' is 'loading' with an action held back until every table is listed.
   let status: 'loading' | 'waiting' | 'failed' | 'complete' = 'loading'
@@ -286,11 +290,36 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
         view = { signal: next.signal, fail() {} }
         listing.release()
       })
+      let preload: Preload | undefined
+      let loading: Promise<void> | undefined
       // A view that was left must not act on what arrives later.
       const current = (listed: boolean) => listed && !next.signal.aborted
       return {
         tables,
         columns,
+        preloaded,
+        /** False once the schema may have changed, so that nothing more is kept here. */
+        get kept() {
+          return state.listing === listing
+        },
+        /** Call when rows are shown. Reads the columns of visible tables in the background. */
+        preload() {
+          if (next.config.features?.columnPreload === false) return
+          loading ??= import('../features/preload').then(
+            (module) => {
+              if (!next.signal.aborted) preload = module.preloader(next, this)
+              preload?.schedule()
+            },
+            // This only saves time.
+            () => {},
+          )
+          preload?.schedule()
+        },
+        /** Call before opening a table, which goes before reading ahead. */
+        yieldTo: (table: Relation) => preload?.yieldTo(table),
+        /** The normal read, or an answer already on its way if that arrives first. */
+        race: (table: Relation, read: Promise<unknown[][]>) =>
+          preload ? preload.race(table, read) : read,
         /** Whether nothing was listed before this view. */
         fresh: !reused,
         get status() {
