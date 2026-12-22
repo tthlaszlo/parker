@@ -106,7 +106,7 @@ See the [integration guide](docs/integration.md) for the HTTP protocol, callback
 
 ## Performance and customization
 
-The SQL workspace and key browser load separately. The grid renders visible cells with a small buffer. The editor, formatter, alternate keybindings and file tools load only when requested. Loading placeholders occupy the workspace while requests are pending.
+The SQL workspace and key browser load separately. The grid renders visible cells with a small buffer, and long table lists keep only nearby rows in the document. The editor, formatter, alternate keybindings and file tools load only when requested. Loading placeholders occupy the workspace while requests are pending.
 
 Use `theme.mode` for light, dark or system colors. Override individual tokens through `cssVariables`, including `--bg`, `--ink`, `--accent`, `--panel`, `--line` and `--radius`. Feature flags control which tools appear.
 

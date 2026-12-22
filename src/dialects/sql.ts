@@ -60,7 +60,11 @@ export function dialect(c: Config) {
       p.style === 'named' ? Object.fromEntries(values.map((v, i) => ['p' + (i + 1), v])) : values
     return { sql, params }
   }
-  const tables = (offset: number, projection: ReturnType<typeof diskProjection> | '' = '') => ({
+  const tables = (
+    offset: number,
+    size = 250,
+    projection: ReturnType<typeof diskProjection> | '' = '',
+  ) => ({
     sql:
       'SELECT table_schema AS ns, table_name AS entity, table_type AS kind' +
       projection +
@@ -69,15 +73,17 @@ export function dialect(c: Config) {
         ? "table_schema NOT IN ('pg_catalog','information_schema') AND table_schema NOT LIKE 'pg_toast%'"
         : 'table_schema = DATABASE()') +
       ' ORDER BY table_schema, table_name LIMIT ' +
-      limit(c.batchSizes?.tables, 250) +
+      size +
       ' OFFSET ' +
       offset,
   })
   const columns = (t: Table, offset = 0) =>
-    build(
-      (b) =>
-        `SELECT c.column_name AS field, c.data_type AS dtype, c.is_nullable AS nullable, c.column_default AS default_value, CASE WHEN EXISTS (SELECT 1 FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage k ON tc.constraint_schema=k.constraint_schema AND tc.constraint_name=k.constraint_name AND tc.table_name=k.table_name AND tc.table_schema=k.table_schema WHERE tc.constraint_type='PRIMARY KEY' AND tc.table_schema=c.table_schema AND tc.table_name=c.table_name AND k.column_name=c.column_name) THEN 1 ELSE 0 END AS pk, ${editorColumns(pg)} FROM information_schema.columns c WHERE c.table_schema=${b(t.schema)} AND c.table_name=${b(t.name)} ORDER BY c.ordinal_position LIMIT ${limit(c.batchSizes?.columns, 250)} OFFSET ${offset}`,
-    )
+    build((b) => {
+      // MariaDB opens every table unless each metadata source names the table with constants.
+      const owned = (alias: string) =>
+        `${alias}.table_schema=${b(t.schema)} AND ${alias}.table_name=${b(t.name)}`
+      return `SELECT c.column_name AS field, c.data_type AS dtype, c.is_nullable AS nullable, c.column_default AS default_value, CASE WHEN EXISTS (SELECT 1 FROM information_schema.${pg ? `table_constraints tc JOIN information_schema.key_column_usage k ON tc.constraint_schema=k.constraint_schema AND tc.constraint_name=k.constraint_name AND tc.table_name=k.table_name AND tc.table_schema=k.table_schema WHERE tc.constraint_type='PRIMARY KEY' AND tc.table_schema=c.table_schema AND tc.table_name=c.table_name` : `key_column_usage k WHERE ${owned('k')} AND k.constraint_name='PRIMARY'`} AND k.column_name=c.column_name) THEN 1 ELSE 0 END AS pk, ${editorColumns(pg, owned)} FROM information_schema.columns c WHERE ${owned('c')} ORDER BY c.ordinal_position LIMIT ${limit(c.batchSizes?.columns, 250)} OFFSET ${offset}`
+    })
   function referenceLabel(ref: Reference) {
     return build(
       (b) =>
@@ -227,16 +233,6 @@ export function dialect(c: Config) {
       return sql + ' LIMIT ' + limit(c.batchSizes?.[kind], 250) + ' OFFSET ' + offset
     })
   }
-  const catalogObjects = pg
-    ? {
-        enums:
-          "SELECT n.nspname AS ns, t.typname AS name, string_agg(e.enumlabel, ', ' ORDER BY e.enumsortorder) AS labels FROM pg_catalog.pg_enum e JOIN pg_catalog.pg_type t ON t.oid=e.enumtypid JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace GROUP BY n.nspname,t.typname ORDER BY n.nspname,t.typname",
-        roles:
-          "SELECT rolname AS name, rolcanlogin AS login FROM pg_catalog.pg_roles WHERE left(rolname,3) <> 'pg_' ORDER BY rolname",
-        policies:
-          'SELECT schemaname AS ns, tablename AS entity, policyname AS name, cmd FROM pg_catalog.pg_policies ORDER BY schemaname,tablename,policyname',
-      }
-    : undefined
   return {
     build,
     id,
@@ -254,6 +250,5 @@ export function dialect(c: Config) {
     countRows,
     write,
     details,
-    catalogObjects,
   }
 }

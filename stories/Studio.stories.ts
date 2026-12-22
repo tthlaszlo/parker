@@ -104,6 +104,68 @@ export const MariadbStructure: Story = {
   args: { ...Structure.args, dialect: 'mariadb', mode: 'dark', narrow: true },
 }
 
+export const StructureLoading: Story = {
+  args: Structure.args,
+  render({ dialect, mode, narrow }) {
+    const studio = document.createElement('parker-studio')
+    studio.style.height = 'calc(100vh - 2rem)'
+    if (narrow) studio.style.maxWidth = '375px'
+    const host = sample(true)
+    studio.config = {
+      dialect,
+      databaseId: 'structure-loading',
+      theme: { mode },
+      features: { readOnly: true },
+      // Grid reads answer, while the Structure sections keep waiting.
+      queryFn: async (sql, params) =>
+        !sql.includes('AS reference_info') &&
+        /pg_class|pg_policies|AS generation|AS source_table|AS iname/.test(sql)
+          ? new Promise(() => {})
+          : host.queryFn(sql, params),
+    }
+    return studio
+  },
+  play: Structure.play,
+}
+export const StructureLoadingDark: Story = {
+  ...StructureLoading,
+  args: { ...Structure.args, dialect: 'mariadb', mode: 'dark', narrow: true },
+}
+
+export const LargeCatalogStructure: Story = {
+  args: { ...Structure.args, dialect: 'mariadb', narrow: true },
+  render({ dialect, mode, readOnly }) {
+    const studio = document.createElement('parker-studio')
+    studio.style.height = 'calc(100vh - 2rem)'
+    studio.style.maxWidth = '375px'
+    const host = sample(true)
+    studio.config = {
+      ...host,
+      dialect,
+      databaseId: 'large-catalog',
+      theme: { mode },
+      features: { readOnly },
+      queryFn: async (sql, params) => {
+        if (!sql.includes('information_schema.tables')) return host.queryFn(sql, params)
+        const tables = ['projects', 'teams'].map((entity) => ({
+          ns: 'public',
+          entity,
+          kind: 'BASE TABLE',
+        }))
+        const extra = Array.from({ length: 1001 }, (_, i) => ({
+          ns: 'public',
+          entity: `site_${i}`,
+          kind: 'BASE TABLE',
+        }))
+        const [, size, offset] = /LIMIT (\d+) OFFSET (\d+)/.exec(sql) ?? []
+        return [...tables, ...extra].slice(Number(offset), Number(offset) + Number(size))
+      },
+    }
+    return studio
+  },
+  play: Structure.play,
+}
+
 export const ForeignKey: Story = {
   args: { extended: true, readOnly: true },
   async play({ canvasElement }) {

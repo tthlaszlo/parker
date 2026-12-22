@@ -13,7 +13,7 @@ export type Field = {
 }
 
 // Append to the five catalog fields understood by older host adapters.
-export function editorColumns(pg: boolean) {
+export function editorColumns(pg: boolean, owned: (alias: string) => string) {
   return pg
     ? `
     c.udt_name AS native_type,
@@ -39,10 +39,10 @@ export function editorColumns(pg: boolean) {
     NULL AS enum_values,
     (SELECT JSON_ARRAY(fk.referenced_table_schema,fk.referenced_table_name,fk.referenced_column_name)
       FROM information_schema.key_column_usage fk
-      WHERE fk.table_schema=c.table_schema AND fk.table_name=c.table_name AND fk.column_name=c.column_name
+      WHERE ${owned('fk')} AND fk.column_name=c.column_name
         AND fk.referenced_table_name IS NOT NULL AND fk.ordinal_position=1 AND NOT EXISTS
         (SELECT 1 FROM information_schema.key_column_usage other_key
-          WHERE other_key.table_schema=fk.table_schema AND other_key.table_name=fk.table_name
+          WHERE ${owned('other_key')}
             AND other_key.constraint_name=fk.constraint_name AND other_key.ordinal_position>1)
       ORDER BY fk.constraint_name LIMIT 1) AS reference_info`
 }

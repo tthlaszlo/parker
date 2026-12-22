@@ -1,3 +1,4 @@
+import { appendRows } from '../core/catalog'
 import { decorate, icon, tool } from '../core/icons'
 import { bar, button, type Context, dialog, el, input, select } from '../core/ui'
 import type { Table } from '../dialects/sql'
@@ -91,6 +92,7 @@ export function navigation(
     const term = search.value.toLocaleLowerCase(locale)
     const type = Number(state.get('kind') ?? 0)
     filter.classList.toggle('active', !!type)
+    const { scrollTop } = list
     list.replaceChildren()
     const groups = new Map<string, typeof tables>()
     const flat = state.get('flat') === 'true'
@@ -111,7 +113,7 @@ export function navigation(
         const objects = items.filter((t) => t.view === view)
         if (!objects.length) continue
         list.append(el('div', count(view ? 'viewsCount' : 'tables', objects.length), 'group'))
-        for (const t of objects) {
+        const row = (t: (typeof tables)[number]) => {
           const name = label(t)
           const b = tool(
             'table',
@@ -135,15 +137,18 @@ export function navigation(
               else selected.delete(t)
               void updateSelection()
             }
-            const row = el('div', '', 'relation')
-            row.append(box, b)
-            list.append(row)
-          } else list.append(b)
+            const line = el('div', '', 'relation')
+            line.append(box, b)
+            return line
+          }
+          return b
         }
+        appendRows(list, objects, row, (t) => label(t) === active)
       }
     }
     if (!term && !type) list.append(...extras)
     if (!groups.size && tables.length) list.append(el('p', l.noMatches))
+    list.scrollTop = scrollTop
   }
   search.oninput = () => {
     state.set('search', search.value)

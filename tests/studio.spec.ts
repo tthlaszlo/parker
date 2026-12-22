@@ -399,6 +399,119 @@ test('reuses columns of opened tables until the schema may have changed', async 
   await expect(page.getByText('t000 row', { exact: true })).toBeVisible()
 })
 
+test('grows catalog pages and searches references on request in large MariaDB catalogs', async ({
+  page,
+}) => {
+  const connect = (batchSizes?: { tables: number }) =>
+    page.locator('parker-studio').evaluate((node, batchSizes) => {
+      const names = Array.from({ length: 3000 }, (_, i) => `t${String(i).padStart(4, '0')}`)
+      const log: string[] = []
+      Object.assign(window, { log })
+      Object.assign(node, {
+        config: {
+          dialect: 'mariadb',
+          databaseId: `large-${batchSizes?.tables}`,
+          batchSizes,
+          queryFn: async (sql: string) => {
+            if (sql.includes('information_schema.tables')) {
+              const [, size, offset] = /LIMIT (\d+) OFFSET (\d+)/.exec(sql) ?? []
+              log.push(`${size}@${offset}`)
+              return names
+                .slice(Number(offset), Number(offset) + Number(size))
+                .map((name) => ['main', name, 'BASE TABLE'])
+            }
+            if (sql.includes('referenced_table_schema=')) {
+              log.push('references')
+              const key = ['t0001', 'owner_fk', 'FOREIGN KEY', 'owner', 'main', 't0000', 'id']
+              return [['main', ...key, 'CASCADE', 'RESTRICT', null]]
+            }
+            if (sql.includes('AS reference_info')) return [['id', 'int', 'NO', null, 1]]
+            if (sql.startsWith('SHOW CREATE')) return [['t0000', 'CREATE TABLE t0000']]
+            if (sql.includes('AS generation')) log.push('columns')
+            return sql.includes('information_schema') ? [] : [[1]]
+          },
+        },
+      })
+    }, batchSizes)
+  const take = () =>
+    page.evaluate(() => (window as unknown as { log: string[] }).log.splice(0) as string[])
+  const heading = page.getByText('Tables (3,000)', { exact: true })
+  await connect({ tables: 1000 })
+  await expect(heading).toBeVisible()
+  expect(await take()).toEqual(['1000@0', '1000@1000', '1000@2000', '1000@3000'])
+  await connect()
+  await expect(page.getByRole('gridcell')).toHaveCount(1)
+  await expect(heading).toBeVisible()
+  expect(await take()).toEqual(['250@0', '2500@250', '25000@2750'])
+
+  await page.getByRole('button', { name: 'Structure', exact: true }).click()
+  await expect(page.locator('.structure pre')).toContainText('CREATE TABLE t0000')
+  expect(await take()).toEqual([])
+  const references = page.getByRole('region', { name: 'Referenced by' })
+  await references.getByRole('button', { name: 'Find references' }).click()
+  await expect(references).toContainText('FOREIGN KEY (`owner`)')
+  await expect(references.getByRole('button', { name: 'Find references' })).toHaveCount(0)
+  expect(await take()).toEqual(['references'])
+})
+
+test('keeps only nearby rows of a long table list in the document', async ({ page }) => {
+  await page.locator('parker-studio').evaluate((node) => {
+    const names = Array.from({ length: 5000 }, (_, i) => `t${String(i).padStart(4, '0')}`)
+    Object.assign(node, {
+      config: {
+        dialect: 'mariadb',
+        databaseId: 'long-list',
+        batchSizes: { tables: 10000 },
+        queryFn: async (sql: string) => {
+          if (sql.includes('information_schema.tables'))
+            return names.map((name) => ['main', name, 'BASE TABLE'])
+          return sql.includes('information_schema') ? [['id', 'int', 'NO', null, 1]] : [[1]]
+        },
+      },
+    })
+  })
+  const list = page.locator('.rail .list')
+  const rows = list.locator('button[data-table]')
+  const table = (name: string) => list.locator(`button[data-table="${name}"]`)
+  const scroll = (top: number) => list.evaluate((node, top) => node.scrollTo({ top }), top)
+  await expect(page.getByText('Tables (5,000)', { exact: true })).toBeVisible()
+  const height = await list.evaluate((node) => node.scrollHeight)
+  await page.getByLabel('Select t0001', { exact: true }).check()
+  // The selection bar loads on demand and shortens the list.
+  await expect(page.getByRole('button', { name: 'Clear selection' })).toBeVisible()
+
+  // A block keeps its rows while it holds the focus.
+  await page.getByLabel('Search tables').focus()
+  await scroll(height)
+  await expect(table('t4999')).toBeInViewport()
+  await expect(table('t0001')).toHaveCount(0)
+  expect(await rows.count()).toBeLessThan(500)
+  expect(await list.evaluate((node) => node.scrollHeight)).toBe(height)
+  await table('t4990').click()
+  await expect(table('t4990')).toHaveClass(/active/)
+
+  // Rows are rebuilt with their selection and the blocks left behind are emptied.
+  await scroll(0)
+  await expect(table('t0001')).toBeInViewport()
+  await expect(page.getByLabel('Select t0001', { exact: true })).toBeChecked()
+
+  // Filling happens before the next paint, so fast scrolling never shows an empty list.
+  const filled = await list.evaluate(async (node) => {
+    node.scrollTop = node.scrollHeight / 2
+    await new Promise(requestAnimationFrame)
+    const { left, top, height } = node.getBoundingClientRect()
+    const root = node.getRootNode() as ShadowRoot
+    return !!root.elementFromPoint(left + 60, top + height / 2)?.closest('.relation')
+  })
+  expect(filled).toBe(true)
+
+  // The open table is brought into view after the list is rebuilt.
+  await page.getByRole('button', { name: 'Refresh schema', exact: true }).click()
+  await expect(table('t4990')).toBeInViewport()
+  await page.getByLabel('Search tables').fill('t49')
+  await expect(rows).toHaveCount(100)
+})
+
 test('inserts once, preserves a rejected draft and distinguishes skip, empty text and NULL', async ({
   page,
 }) => {

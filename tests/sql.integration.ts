@@ -5,6 +5,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { expect, test } from '@playwright/test'
 import mysql from 'mysql2/promise'
 import pg from 'pg'
+import { dialect } from '../src/dialects/sql'
+import { catalogSection } from '../src/dialects/structure'
 import type { RequestBody, Statement } from '../src/types'
 
 const images = { mariadb: 'mariadb:11.4', mysql: 'mysql:8.4', postgresql: 'postgres:17-alpine' }
@@ -139,6 +141,20 @@ for (const engine of Object.keys(images) as Engine[]) {
       if (engine === 'postgresql') {
         await query({ sql: 'ALTER TABLE entries ENABLE ROW LEVEL SECURITY' })
         await query({ sql: 'CREATE POLICY visible_entries ON entries FOR SELECT USING (item > 0)' })
+      }
+      if (engine === 'mariadb') {
+        // A full scan opens every table, which stalls servers with very large catalogs.
+        const db = dialect({ dialect: engine })
+        const target = { schema: 'fixture', name: 'entries' }
+        for (const { sql, params } of [
+          db.columns(target),
+          catalogSection(db, engine, target, 'constraints', 250).statement(0),
+          catalogSection(db, engine, target, 'indexes', 250).statement(0),
+        ]) {
+          const plan = JSON.stringify((await query({ sql: `EXPLAIN ${sql}`, params })).rows)
+          expect(plan).toContain('Scanned 0 databases')
+          expect(plan).not.toContain('Scanned all databases')
+        }
       }
       let rolledBack = false
       await page.route('**/sql-test', async (route) => {

@@ -549,11 +549,24 @@ it('limits destructive SQL to one quoted base table', () => {
   }
 })
 
+it('names the table in every MySQL-family metadata source', () => {
+  const target = { schema: 'work', name: 'items' }
+  for (const engine of ['mysql', 'mariadb'] as const) {
+    const db = dialect({ dialect: engine })
+    const columns = db.columns(target)
+    expect(columns.sql).not.toMatch(/table_name=\w+\.table_name/)
+    expect(columns.params).toEqual(Array(4).fill(['work', 'items']).flat())
+    const constraints = mysqlQuery(db, target, 'constraints', 5, 0, engine === 'mariadb')
+    expect(constraints.sql.match(/\?/g)).toHaveLength((constraints.params as unknown[]).length)
+    expect(constraints.sql).not.toMatch(/table_name=\w+\.table_name/)
+  }
+})
+
 it('includes index storage only in requested catalog pages', () => {
   for (const engine of ['mysql', 'mariadb', 'postgresql'] as const) {
     const db = dialect({ dialect: engine })
     expect(db.tables(0).sql).not.toContain('disk_bytes')
-    expect(db.tables(0, diskProjection(engine)).sql).toContain(
+    expect(db.tables(0, 250, diskProjection(engine)).sql).toContain(
       engine === 'postgresql' ? 'pg_total_relation_size' : 'data_length + index_length',
     )
   }

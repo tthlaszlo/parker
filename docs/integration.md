@@ -160,6 +160,7 @@ Opening **Structure** on a table loads columns, constraints, indexes and incomin
 
 - PostgreSQL reads `pg_catalog` and also displays row security and policies. The DDL preview reconstructs visible columns, named constraints and standalone indexes. It omits policies, grants, partitioning and storage settings.
 - MySQL 8.4 and MariaDB 11.4 read `information_schema` and display the server's `SHOW CREATE TABLE` result. If your adapter filters statements, allow this read for authorized tables. Return the table name and definition in the native two-column result.
+- MariaDB opens every table to find incoming foreign keys. With more than 1,000 tables, **Referenced by** waits for **Find references**. Other metadata reads name the table explicitly, so the same schema and table pair can appear several times in the parameters.
 
 Parker never executes the displayed DDL. Views retain on-demand index and foreign key lookup.
 
@@ -255,7 +256,7 @@ XLSX uses a separate download with text cells. Parker limits the uncompressed wo
 ## Controls and limits
 
 - Set `features.readOnly` to hide mutations and the console. `schemaReadOnly` retains row editing and hides schema operations and unrestricted console access. Enforce all permissions on the server.
-- `pageSize` defaults to 50 and initializes each table's limit (1–100,000). Click the row range to set the limit and zero-based offset (0–9,007,199,254,640,991), both integers. Sorting and filtering reset the offset. **Refresh data** rereads the current page with its filters and sort. **Refresh schema** reloads the catalog and reopens the table with the host page size. Columns are read when a table is first opened and kept in memory for the 200 most recently opened tables. Refreshing the schema, editing it, visiting the console or a failed table read loads them again. Metadata batches use `batchSizes.tables`, `columns`, `indexes` and `fks`. Views and primary keys are included in table and column discovery.
+- `pageSize` defaults to 50 and initializes each table's limit (1–100,000). Click the row range to set the limit and zero-based offset (0–9,007,199,254,640,991), both integers. Sorting and filtering reset the offset. **Refresh data** rereads the current page with its filters and sort. **Refresh schema** reloads the catalog and reopens the table with the host page size. Columns are read when a table is first opened and kept in memory for the 200 most recently opened tables. Refreshing the schema, editing it, visiting the console or a failed table read loads them again. Metadata batches use `batchSizes.tables`, `columns`, `indexes` and `fks`. Catalog pages start at 250 tables and grow tenfold per request up to 100,000, because servers list the whole catalog for every page. Set `batchSizes.tables` to use a fixed page size if your host limits rows or response size. Views and primary keys are included in table and column discovery.
 - Use `onEvent` for ready and saved events, and `onError` to handle failures. Keep `keepAlive` off unless your framework temporarily detaches the element.
 - Filters, history and snippets are held in memory by default. Disconnecting normally aborts requests. Call `reset()` to discard session data.
 - Existing-table CSV import accepts up to 1,000 data rows and 5 MB with a matching header. Values are strings.

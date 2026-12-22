@@ -32,36 +32,48 @@ export function mysqlQuery(
   maria: boolean,
 ) {
   return db.build((bind) => {
-    const schema = bind(t.schema)
-    const name = bind(t.name)
     const page = `LIMIT ${size} OFFSET ${offset}`
     if (key === 'columns')
       return `SELECT column_name AS field, column_type AS dtype,
       CASE WHEN extra LIKE '%auto_increment%' THEN 'AUTO_INCREMENT'
       WHEN NULLIF(generation_expression,'') IS NOT NULL THEN CONCAT('GENERATED ALWAYS AS (',generation_expression,') ',
         CASE WHEN extra LIKE '%VIRTUAL%' THEN 'VIRTUAL' ELSE 'STORED' END) END AS generation
-      FROM information_schema.columns WHERE table_schema=${schema} AND table_name=${name}
+      FROM information_schema.columns WHERE table_schema=${bind(t.schema)} AND table_name=${bind(t.name)}
       ORDER BY ordinal_position ${page}`
     if (key === 'indexes')
       return `SELECT index_name AS iname,
       CASE WHEN index_name='PRIMARY' THEN 'PRIMARY' WHEN non_unique=0 THEN 'UNIQUE' ELSE 'INDEX' END AS kind,
       index_type AS method,column_name AS part,sub_part AS prefix_length,collation AS direction,
       ${maria ? 'NULL' : 's.expression'} AS expr FROM information_schema.statistics s
-      WHERE table_schema=${schema} AND table_name=${name} ORDER BY index_name,seq_in_index ${page}`
-    const incoming = key === 'referencedBy'
+      WHERE table_schema=${bind(t.schema)} AND table_name=${bind(t.name)} ORDER BY index_name,seq_in_index ${page}`
+    if (key === 'referencedBy')
+      return `SELECT k.table_schema AS source_schema,k.table_name AS source_table,k.constraint_name AS cname,
+      'FOREIGN KEY' AS kind,k.column_name AS part,k.referenced_table_schema AS target_schema,
+      k.referenced_table_name AS target_table,k.referenced_column_name AS target_column,
+      r.update_rule AS on_update,r.delete_rule AS on_delete,NULL AS clause
+      FROM information_schema.key_column_usage k
+      LEFT JOIN information_schema.referential_constraints r ON r.constraint_schema=k.constraint_schema
+        AND r.table_name=k.table_name AND r.constraint_name=k.constraint_name
+      WHERE k.referenced_table_schema=${bind(t.schema)} AND k.referenced_table_name=${bind(t.name)}
+      ORDER BY k.table_schema,k.table_name,k.constraint_name,k.ordinal_position ${page}`
+    const owned = (owner = 'constraint') =>
+      `${owner}_schema=${bind(t.schema)} AND table_name=${bind(t.name)}`
+    // MariaDB opens every table for a joined view. DISTINCT keeps each filtered view separate.
+    const view = (columns: string, name: string, filter: string) =>
+      `LEFT JOIN (SELECT DISTINCT constraint_name,${columns} FROM information_schema.${name} WHERE ${filter})`
     return `SELECT tc.table_schema AS source_schema,tc.table_name AS source_table,tc.constraint_name AS cname,
       tc.constraint_type AS kind,k.column_name AS part,k.referenced_table_schema AS target_schema,
       k.referenced_table_name AS target_table,k.referenced_column_name AS target_column,
       r.update_rule AS on_update,r.delete_rule AS on_delete,cc.check_clause AS clause
       FROM information_schema.table_constraints tc
-      LEFT JOIN information_schema.key_column_usage k ON k.constraint_schema=tc.constraint_schema
-        AND k.table_name=tc.table_name AND k.constraint_name=tc.constraint_name AND tc.constraint_type<>'CHECK'
-      LEFT JOIN information_schema.referential_constraints r ON r.constraint_schema=tc.constraint_schema
-        AND r.table_name=tc.table_name AND r.constraint_name=tc.constraint_name AND tc.constraint_type='FOREIGN KEY'
-      LEFT JOIN information_schema.check_constraints cc ON cc.constraint_schema=tc.constraint_schema
-        AND cc.constraint_name=tc.constraint_name AND tc.constraint_type='CHECK' ${maria ? 'AND cc.table_name=tc.table_name' : ''}
-      WHERE ${incoming ? `k.referenced_table_schema=${schema} AND k.referenced_table_name=${name} AND tc.constraint_type='FOREIGN KEY'` : `tc.table_schema=${schema} AND tc.table_name=${name}`}
-      ORDER BY tc.table_schema,tc.table_name,tc.constraint_type,tc.constraint_name,k.ordinal_position ${page}`
+      ${view('column_name,ordinal_position,referenced_table_schema,referenced_table_name,referenced_column_name', 'key_column_usage', owned('table'))} k
+        ON k.constraint_name=tc.constraint_name AND tc.constraint_type<>'CHECK'
+      ${view('update_rule,delete_rule', 'referential_constraints', owned())} r
+        ON r.constraint_name=tc.constraint_name AND tc.constraint_type='FOREIGN KEY'
+      ${view('check_clause', 'check_constraints', maria ? owned() : `constraint_schema=${bind(t.schema)}`)} cc
+        ON cc.constraint_name=tc.constraint_name AND tc.constraint_type='CHECK'
+      WHERE tc.table_schema=${bind(t.schema)} AND tc.table_name=${bind(t.name)}
+      ORDER BY tc.constraint_type,tc.constraint_name,k.ordinal_position ${page}`
   })
 }
 
