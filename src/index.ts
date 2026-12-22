@@ -121,6 +121,8 @@ export class ParkerStudio extends HTMLElement {
           ;(await import('./features/console')).openConsole(context, mode.initial)
           return
         }
+        // Request the grid together with the tables view, not after it. The view reports errors.
+        if (!kv) import('./components/grid').catch(() => {})
         const module = kv ? await import('./features/keys') : await import('./features/tables')
         signal.throwIfAborted()
         update(1)

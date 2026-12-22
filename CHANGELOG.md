@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Sent the first query about one request round trip sooner after loading, by shipping the shared modules as one `core` file and requesting the grid together with the tables view. Copy the whole `dist` directory when updating.
 - Showed known columns at once and skeletons for the other sections while **Structure** loads, and kept column names on one line.
 - Kept scrolling smooth in long table lists by holding only nearby rows in the document.
 - Fixed opening tables and **Structure** on MariaDB servers with very large catalogs, where column and constraint reads scanned every table. Incoming references load on request above 1,000 tables.
