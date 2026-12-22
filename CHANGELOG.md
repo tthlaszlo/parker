@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Kept the sidebar header on one row and wrapped the table actions as one group in narrow layouts.
+- Disabled **Stage change** until the cell value changes.
 - Used the typed field editors for inline cell edits, including enum lists, switches, dates, related record search and JSON validation.
 - Fixed the table list scrolling sideways, which cut off group headings and row checkboxes.
 - Counted keys inside prefix folders in the key sidebar heading, and kept folders and **All keys** visible while searching.

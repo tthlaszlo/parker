@@ -208,6 +208,7 @@ export const InlineDraft: Story = {
       return area
     })
     editor.value = 'Pending title'
+    editor.dispatchEvent(new Event('input'))
     editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
   },
 }

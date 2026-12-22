@@ -172,7 +172,9 @@ export function navigation(
   tabs.className = 'segments'
   const title = el('strong', '', 'mono')
   const space = el('span', '', 'grow')
-  const head = bar(back, forward, history, title, tabs, space)
+  // Kept together so they wrap to a second row as one group.
+  const actions = el('div', '', 'actions')
+  const head = bar(back, forward, history, title, tabs, space, actions)
   head.classList.add('toolbar')
   function updateHeader() {
     back.disabled = index <= 0
@@ -189,8 +191,8 @@ export function navigation(
       button(l.data, data, structure ? '' : 'active'),
       button(l.structure, details, structure ? 'active' : ''),
     )
-    while (space.nextSibling) space.nextSibling.remove()
-    return head
+    actions.replaceChildren()
+    return actions
   }
-  return { header, open }
+  return { head, header, open }
 }

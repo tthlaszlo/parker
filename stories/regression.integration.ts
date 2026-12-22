@@ -499,6 +499,33 @@ test('studio / inline draft and discard', async ({ page }) => {
   await expect(page.getByText('Save changes')).toBeHidden()
 })
 
+test('studio / headers wrap as whole groups', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--tables&viewMode=story')
+  const head = page.locator('.rail-head')
+  const actions = page.locator('.toolbar .actions')
+  await expect(actions.getByRole('button', { name: 'Refresh data' })).toBeEnabled()
+  const rows = (selector: string) =>
+    page.locator(selector).evaluateAll(
+      (nodes) =>
+        new Set(
+          nodes.map((node) => {
+            const box = node.getBoundingClientRect()
+            return Math.round(box.top + box.height / 2)
+          }),
+        ).size,
+    )
+  let wrapped = 0
+  for (const width of [1280, 1000, 930, 900, 860, 820, 760, 720, 640]) {
+    await page.setViewportSize({ width, height: 700 })
+    expect(await rows('.rail-head > :not(.grow)'), `sidebar at ${width}`).toBe(1)
+    expect(await rows('.toolbar .actions > button'), `actions at ${width}`).toBe(1)
+    expect(await head.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+    if ((await rows('.toolbar > button, .toolbar > .actions')) > 1) wrapped++
+  }
+  expect(wrapped).toBeGreaterThan(0)
+  await expect(head.getByRole('button', { name: 'SQL console' })).toBeVisible()
+})
+
 test('studio / inline typed editors', async ({ page }) => {
   const dialog = page.getByRole('dialog')
   await page.goto('/iframe.html?id=parker-studio--inline-enum&viewMode=story')
