@@ -21,10 +21,13 @@ function completion(dialect: SQLDialect, stored = '{"names":[]}') {
   const { table, columns = [] } = saved
   // PostgreSQL schemas often repeat the same table names.
   const names = [...new Set(saved.names)]
+  // lang-sql reads a plain dot as a separator between schema and table.
+  const entry = (name: string, fields: string[] = []) =>
+    [name.replaceAll('.', '\\.'), fields] as const
   const schema = (list: string[]) =>
     Object.fromEntries([
-      ...list.map((name): [string, string[]] => [name, []]),
-      ...(table === undefined ? [] : [[table, columns] as const]),
+      ...list.map((name) => entry(name)),
+      ...(table === undefined ? [] : [entry(table, columns)]),
     ])
   if (names.length <= largeCatalog) return sql({ dialect, schema: schema(names) })
   // Large catalogs match names by prefix and hand lang-sql only the first 100 matches.

@@ -81,3 +81,19 @@ test('finds quoted and repeated names in a large catalog', async ({ page }) => {
     'payload_text',
   )
 })
+
+for (const size of [1, 2100])
+  test(`completes a name with a dot among ${size} other tables`, async ({ page }) => {
+    await openEditor(page, [
+      ['public', 'sales.2026'],
+      ...Array.from({ length: size }, (_, i) => ['public', `tbl_${1000 + i}`]),
+    ])
+    await expect(await complete(page, 'SELECT * FROM "sales.2')).toHaveText(['"sales.2026"'])
+    await expect((await complete(page, 'SELECT "sales.2026".pay')).first()).toHaveText(
+      'payload_text',
+    )
+    await complete(page, 'SELECT * FROM sale')
+    await expect(page.getByRole('option', { name: 'sales.2026', exact: true })).toBeVisible()
+    await page.keyboard.press('Enter')
+    await expect(page.locator('.cm-content')).toHaveText('SELECT * FROM "sales.2026"')
+  })
