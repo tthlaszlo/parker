@@ -123,10 +123,10 @@ export class ParkerStudio extends HTMLElement {
         }
         // Request the grid together with the tables view, not after it. The view reports errors.
         if (!kv) import('./components/grid').catch(() => {})
-        const { mount } = kv ? await import('./features/keys') : await import('./features/tables')
+        const module = kv ? await import('./features/keys') : await import('./features/tables')
         signal.throwIfAborted()
         update(1)
-        await mount(context)
+        await module.mount(context)
       } finally {
         root.querySelector('.startup')?.remove()
       }

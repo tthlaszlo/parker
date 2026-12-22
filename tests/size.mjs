@@ -27,7 +27,7 @@ const grid = size(chunk('grid'))
 const sql = size(chunk('tables'))
 check('Core', core, 30000)
 check('Grid', grid, 25000)
-check('SQL', sql, 15000)
+check('SQL', sql, 10200)
 check('Initial SQL view', core + grid + sql, 70000)
 for (const name of [
   'add-record',
