@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reused column metadata when reopening a table, saving one request per visit. Refresh the schema to pick up changes made outside Parker.
 - Kept the sidebar header on one row and wrapped the table actions as one group in narrow layouts.
 - Disabled **Stage change** until the cell value changes.
 - Used the typed field editors for inline cell edits, including enum lists, switches, dates, related record search and JSON validation.

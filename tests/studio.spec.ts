@@ -341,6 +341,64 @@ test('keeps navigation available after a failed table read', async ({ page }) =>
   await expect(page.getByRole('alert')).toBeEmpty()
 })
 
+test('reuses columns of opened tables until the schema may have changed', async ({ page }) => {
+  await page.locator('parker-studio').evaluate((node) => {
+    const names = ['t000', 't001']
+    const log: string[] = []
+    Object.assign(window, { log, fail: '' })
+    Object.assign(node, {
+      config: {
+        dialect: 'postgresql',
+        databaseId: 'column-cache',
+        queryFn: async (sql: string, params: unknown) => {
+          if (sql.includes('information_schema.tables'))
+            return names.map((name) => ['public', name, 'BASE TABLE'])
+          if (sql.includes('information_schema.columns')) {
+            log.push(`columns ${Object.values(params as object)[1]}`)
+            return [['id', 'integer', 'NO', null, 1]]
+          }
+          const name = /"(t\d+)"/.exec(sql)?.[1] ?? ''
+          log.push(`rows ${name}`)
+          if ((window as unknown as { fail: string }).fail === name) throw Error('Unknown column')
+          return [[`${name} row`]]
+        },
+      },
+    })
+  })
+  const take = () =>
+    page.evaluate(() => (window as unknown as { log: string[] }).log.splice(0) as string[])
+  const fail = (name: string) => page.evaluate((fail) => Object.assign(window, { fail }), name)
+  const table = (name: string) => page.getByRole('button', { name, exact: true })
+  const open = async (name: string) => {
+    await table(name).click()
+    await expect(page.getByText(`${name} row`, { exact: true })).toBeVisible()
+  }
+  await expect(page.getByText('t000 row', { exact: true })).toBeVisible()
+  await open('t001')
+  expect(await take()).toEqual(['columns t000', 'rows t000', 'columns t001', 'rows t001'])
+  await open('t000')
+  await open('t001')
+  expect(await take()).toEqual(['rows t000', 'rows t001'])
+
+  // A failed read may mean the columns changed elsewhere.
+  await fail('t000')
+  await table('t000').click()
+  await expect(page.getByRole('alert')).toContainText('Unknown column')
+  await fail('')
+  await page.getByRole('button', { name: 'Retry loading table' }).click()
+  await expect(page.getByText('t000 row', { exact: true })).toBeVisible()
+  expect(await take()).toEqual(['rows t000', 'columns t000', 'rows t000'])
+
+  // The console can alter tables, so returning from it reads the columns again.
+  await page.getByRole('button', { name: 'SQL console', exact: true }).click()
+  await page.getByRole('button', { name: 'Tables', exact: true }).click()
+  await expect(page.getByText('t000 row', { exact: true })).toBeVisible()
+  expect(await take()).toEqual(['columns t000', 'rows t000'])
+  await page.getByRole('button', { name: 'Refresh schema', exact: true }).click()
+  await expect.poll(take).toEqual(['columns t000', 'rows t000'])
+  await expect(page.getByText('t000 row', { exact: true })).toBeVisible()
+})
+
 test('inserts once, preserves a rejected draft and distinguishes skip, empty text and NULL', async ({
   page,
 }) => {

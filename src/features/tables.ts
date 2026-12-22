@@ -1,7 +1,7 @@
 import { filterPanel } from '../components/filter-panel'
 import { grid, gridLoader } from '../components/grid'
 import { relatedRow } from '../components/related-row'
-import { relations } from '../core/catalog'
+import { cached, relations } from '../core/catalog'
 import { decorate, tool } from '../core/icons'
 import { bar, button, type Context, dialog, el, input, loading, select, show } from '../core/ui'
 import { fieldFromColumn } from '../dialects/fields'
@@ -137,6 +137,8 @@ export async function mount(workspace: Context) {
     }
   }
   const create = ddl ? button(l.createTable, () => {}) : undefined
+  // Lives as long as this workspace. A schema refresh, schema edit or console visit mounts a new one.
+  const columnCache = new Map<Relation, unknown[][]>()
   let controller: AbortController | undefined
   const { head, header, open } = navigation(
     workspace,
@@ -222,7 +224,7 @@ export async function mount(workspace: Context) {
       })
     const schemaButton = (action: SchemaAction) => button(l[action], openSchema(action))
     ctx.progress(2)
-    const meta = selectedTable ? await loadColumns(selectedTable) : []
+    const meta = selectedTable ? await cached(columnCache, selectedTable, loadColumns) : []
     ctx.signal.throwIfAborted()
     const fields = meta.map((r) => String(r[0])),
       keys = meta.filter((r) => Number(r[4]) === 1).map((r) => String(r[0]))
@@ -388,6 +390,8 @@ export async function mount(workspace: Context) {
         result = await query(statement, names)
       } catch (error) {
         if (!main.contains(pending)) return
+        // The columns may have changed outside Parker, so read them again next time.
+        columnCache.delete(t)
         if (!loader)
           pending.replaceWith(bar(tool('refresh', l.retryTable, () => run(render), true)))
         throw error
