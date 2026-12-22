@@ -63,3 +63,21 @@ test('matches anywhere in a name and keeps columns of the open table', async ({ 
   // A same-named table in another schema must not hide the columns.
   await expect((await complete(page, 'SELECT daily_events.pay')).first()).toHaveText('payload_text')
 })
+
+test('finds quoted and repeated names in a large catalog', async ({ page }) => {
+  const tables = Array.from({ length: 2100 }, (_, i) => ['public', `tbl_${1000 + i}`])
+  // Every tenant schema repeats the same table, which must count as one match.
+  for (let i = 0; i < 150; i++) tables.push([`tenant_${100 + i}`, 'users'])
+  tables.push(['zoo', 'users_archive'], ['zoo', 'order items'], ['zoo', 'order-lines'])
+  await openEditor(page, tables)
+  await expect(await complete(page, 'SELECT * FROM users')).toContainText([
+    'users',
+    'users_archive',
+  ])
+  await expect(await complete(page, 'SELECT * FROM "order it')).toHaveText(['"order items"'])
+  await expect(await complete(page, 'SELECT * FROM "order-l')).toHaveText(['"order-lines"'])
+  // An alias leads to the columns of the open table.
+  await expect((await complete(page, 'SELECT * FROM tbl_1000 a WHERE a.pay')).first()).toHaveText(
+    'payload_text',
+  )
+})

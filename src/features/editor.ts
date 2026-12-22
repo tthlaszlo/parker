@@ -7,7 +7,7 @@ import {
   schemaCompletionSource,
   sql,
 } from '@codemirror/lang-sql'
-import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import { defaultHighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language'
 import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers } from '@codemirror/view'
 import { button, type Context, el, select } from '../core/ui'
@@ -17,24 +17,31 @@ import { consoleLabels } from '../messages/console'
 // lang-sql builds its completion tree in quadratic time, which takes seconds with 100,000 names.
 const largeCatalog = 2000
 function completion(dialect: SQLDialect, stored = '{"names":[]}') {
-  const { table, columns, names }: { table?: string; columns?: string[]; names: string[] } =
-    JSON.parse(stored)
+  const saved: { table?: string; columns?: string[]; names: string[] } = JSON.parse(stored)
+  const { table, columns = [] } = saved
+  // PostgreSQL schemas often repeat the same table names.
+  const names = [...new Set(saved.names)]
   const schema = (list: string[]) =>
     Object.fromEntries([
       ...list.map((name): [string, string[]] => [name, []]),
-      ...(table === undefined ? [] : [[table, columns ?? []] as const]),
+      ...(table === undefined ? [] : [[table, columns] as const]),
     ])
   if (names.length <= largeCatalog) return sql({ dialect, schema: schema(names) })
   // Large catalogs match names by prefix and hand lang-sql only the first 100 matches.
   const folded = names.map((name) => name.toLowerCase())
   const source: CompletionSource = (context) => {
-    const typed = context.matchBefore(/[\p{L}\p{N}_]*$/u)?.text.toLowerCase() ?? ''
+    const { state, pos } = context
+    // Quoted names may hold any character, so the syntax tree decides where the name starts.
+    const node = syntaxTree(state).resolveInner(pos, -1)
+    const typed = /Identifier|Keyword/.test(node.name)
+      ? state.sliceDoc(node.from, pos).replace(/^["`]/, '').toLowerCase()
+      : ''
     const matches: string[] = []
     for (let i = 0; i < names.length && matches.length < 100; i++)
       if (folded[i].startsWith(typed)) matches.push(names[i])
     const result = schemaCompletionSource({ dialect, schema: schema(matches) })(context)
-    // Without validFor, every keystroke searches the whole catalog again.
-    return result && { ...result, validFor: undefined }
+    // A full list may miss names, so the next keystroke has to search the catalog again.
+    return result && matches.length === 100 ? { ...result, validFor: undefined } : result
   }
   return [sql({ dialect }), dialect.language.data.of({ autocomplete: source })]
 }

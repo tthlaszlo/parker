@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Opened the SQL editor without delay on very large catalogs. Above 2,000 tables, table names complete by prefix.
+- Opened the SQL editor without delay on very large catalogs. Above 2,000 distinct table names, they complete by prefix.
 - Showed known columns at once and skeletons for the other sections while **Structure** loads, and kept column names on one line.
 - Kept scrolling smooth in long table lists by holding only nearby rows in the document.
 - Fixed opening tables and **Structure** on MariaDB servers with very large catalogs, where column and constraint reads scanned every table. Incoming references load on request above 1,000 tables.
