@@ -14,7 +14,7 @@ type Host = {
   /** Tables of each preload request. */
   preloads: string[][]
   /** How preloads answer. */
-  preload: 'ok' | 'fail' | 'odd' | 'full'
+  preload: 'ok' | 'fail' | 'odd' | 'full' | 'empty'
 }
 type Options = {
   count?: number
@@ -48,7 +48,7 @@ async function connect(page: Page, { count = 3, hold = [], preload = 'ok', confi
           const rows = tables.map((name) =>
             host.preload === 'odd' ? column : [...column, 'main', name, 1, total],
           )
-          return ['preload', `preload ${tables.join()}`, rows]
+          return ['preload', `preload ${tables.join()}`, host.preload === 'empty' ? [] : rows]
         }
         if (sql.includes('AS owner_name'))
           return ['first', 'columns t000', [[...column, 'main', 't000']]]
@@ -219,6 +219,55 @@ for (const mode of ['fail', 'odd'] as const)
     expect(await read(page, 'errors')).toEqual([])
   })
 
+test('keeps going after tables without readable columns', async ({ page }) => {
+  await connect(page, { count: 200, preload: 'empty' })
+  await expect.poll(() => preloads(page)).toHaveLength(1)
+  await settled(page)
+  await update(page, { preload: 'ok' })
+  await scroll(page, 3000)
+  await expect.poll(() => preloads(page)).toHaveLength(2)
+})
+
+test('gives way to a table it does not cover, and resumes afterwards', async ({ page }) => {
+  await connect(page, { hold: ['preload'] })
+  await expect.poll(() => preloads(page)).toHaveLength(1)
+  await update(page, { hold: ['rows t000'] })
+  await table(page, 't000').click()
+  await expect.poll(() => read(page, 'aborted')).toEqual(['preload'])
+  // The fixture ignores the signal until it is released.
+  await release(page, 'preload')
+  await settled(page)
+  expect(await preloads(page)).toHaveLength(1)
+  await release(page, 'rows t000')
+  await expect.poll(() => preloads(page)).toEqual(Array(2).fill(['t001', 't002']))
+  await settled(page)
+  await update(page, { log: [] })
+  await open(page, 't001')
+  expect(await read(page, 'log')).toEqual(['rows t001'])
+  expect(await read(page, 'errors')).toEqual([])
+})
+
+test('opens the last of several tables clicked during a preload', async ({ page }) => {
+  const problems: string[] = []
+  page.on('pageerror', (error) => problems.push(error.message))
+  await connect(page, { hold: ['preload', 'columns t001', 'columns t002'] })
+  await expect.poll(() => preloads(page)).toHaveLength(1)
+  await table(page, 't001').click()
+  await expect.poll(() => read(page, 'log')).toContain('columns t001')
+  await table(page, 't002').click()
+  await expect.poll(() => read(page, 'log')).toContain('columns t002')
+  await release(page, 'columns t001', true)
+  await release(page, 'preload')
+  await expect(cell(page, 't002')).toBeVisible()
+  await release(page, 'columns t002', true)
+  await update(page, { log: [] })
+  await open(page, 't001')
+  expect(await read(page, 'log')).toEqual(['rows t001'])
+  expect(await read(page, 'aborted')).not.toContain('preload')
+  expect(await read(page, 'errors')).toEqual([])
+  expect(problems).toEqual([])
+})
+
 test('leaves tables that fill a page to the normal read', async ({ page }) => {
   await connect(page, { preload: 'full' })
   await expect.poll(() => preloads(page)).toHaveLength(1)
@@ -297,6 +346,24 @@ test('does not read for a collapsed sidebar or a hidden document', async ({ page
   await expect.poll(() => preloads(page)).toEqual([['t001', 't002']])
 })
 
+test('waits until the element is scrolled into the viewport', async ({ page }) => {
+  await connect(page, { hold: ['rows t000'] })
+  await page.locator('parker-studio').evaluate((node) => {
+    const spacer = document.createElement('div')
+    spacer.style.cssText = 'height: 5000px; flex: none'
+    document.body.prepend(spacer)
+    document.documentElement.style.cssText = document.body.style.cssText =
+      'height: auto; overflow: visible; display: block'
+    node.style.cssText = 'display: block; height: 600px'
+    scrollTo(0, 0)
+  })
+  await release(page, 'rows t000')
+  await settled(page)
+  expect(await preloads(page)).toEqual([])
+  await page.locator('parker-studio').evaluate((node) => node.scrollIntoView())
+  await expect.poll(() => preloads(page)).toEqual([['t001', 't002']])
+})
+
 test('can be turned off', async ({ page }) => {
   await connect(page, { config: { features: { columnPreload: false } } })
   await expect(cell(page, 't000')).toBeVisible()
@@ -345,3 +412,33 @@ test('keeps a late answer away from a changed schema', async ({ page }) => {
   await open(page, 't001')
   expect(await read(page, 'log')).toEqual(['columns t001', 'rows t001'])
 })
+
+for (const dialect of ['postgresql', 'mysql', 'mariadb'] as const)
+  test(`works with the ${dialect} playground sample`, async ({ page }) => {
+    await page.goto('/')
+    const studio = page.locator('parker-studio')
+    await expect(studio.locator('[data-table]').first()).toBeVisible()
+    await studio.evaluate((node: ParkerStudio, dialect) => {
+      const log: string[] = []
+      Object.assign(window, { log })
+      const query = node.config?.queryFn
+      if (!query) throw Error('Missing sample')
+      node.config = {
+        dialect,
+        databaseId: 'sample',
+        queryFn: (sql, params, options) => {
+          log.push(sql)
+          return query(sql, params, options)
+        },
+      }
+    }, dialect)
+    const log = () => page.evaluate(() => (window as unknown as { log: string[] }).log)
+    await expect.poll(async () => (await log()).at(-1)).toContain('AS column_total')
+    await settled(page)
+    const before = (await log()).length
+    await page.locator('parker-studio .rail [data-table*="teams"]').first().click()
+    await expect(page.getByRole('gridcell', { name: 'Engineering' })).toBeVisible()
+    const sent = (await log()).slice(before)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).not.toContain('information_schema')
+  })

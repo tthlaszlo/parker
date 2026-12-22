@@ -14,11 +14,15 @@ const owner =
   ', c.table_schema AS owner_schema, c.table_name AS owner_name, c.ordinal_position AS column_position, COUNT(*) OVER () AS column_total'
 const identity = (schema: unknown, name: unknown) => JSON.stringify([schema, name])
 
-/** One per-table column read for each table, so that none of them scans the whole catalog. */
+/**
+ * One per-table column read for each table, so that none of them scans the whole catalog.
+ * Starts with SELECT for hosts that accept nothing else.
+ */
 export function preloadStatement(db: ReturnType<typeof dialect>, tables: Table[]) {
-  return db.build((bind) =>
-    tables.map((t) => '(' + db.columnSelect(bind, t, 0, owner) + ')').join(' UNION ALL '),
-  )
+  return db.build((bind) => {
+    const reads = tables.map((t) => `(${db.columnSelect(bind, t, 0, owner)})`)
+    return `SELECT * FROM (${reads.join(' UNION ALL ')}) AS preload`
+  })
 }
 
 /**
@@ -26,7 +30,6 @@ export function preloadStatement(db: ReturnType<typeof dialect>, tables: Table[]
  * Throws on anything unexpected, such as a host that drops fields.
  */
 export function preloadedColumns<T extends Table>(rows: unknown[][], group: T[], full: number) {
-  if (!rows.length) throw Error()
   const parts = new Map(group.map((t) => [identity(t.schema, t.name), [] as unknown[][]]))
   for (const row of rows) {
     const part = parts.get(identity(row[9], row[10]))
@@ -73,7 +76,6 @@ export function preloader(ctx: Context, catalog: Catalog) {
   const { config, root, side, main, signal, state } = ctx
   const list = side.querySelector<HTMLElement>('.list')
   const db = dialect(config)
-  const { read } = queries(transport(config, signal))
   const { tables, columns: cache, preloaded } = catalog
   const full = limit(config.batchSizes?.columns, 250)
   const label = (t: Table) => (config.dialect === 'postgresql' ? db.table(t) : t.name)
@@ -85,28 +87,37 @@ export function preloader(ctx: Context, catalog: Catalog) {
         /** Opened by the user meanwhile, whose own read decides what is kept. */
         opened: Set<Relation>
         found: Promise<Map<Relation, unknown[][]>>
+        controller: AbortController
       }
     | undefined
 
   /** The tables whose entries are on screen. */
   function visible() {
     if (!list || document.hidden) return []
+    // Empty for a collapsed sidebar and for an element scrolled off the page.
     const box = list.getBoundingClientRect()
-    // A collapsed or hidden sidebar has no height.
-    if (!box.height) return []
+    const from = Math.max(box.top, 0)
+    const to = Math.min(box.bottom, innerHeight)
     const shown = Array.from(list.querySelectorAll<HTMLElement>('[data-table]'))
       .filter((entry) => {
         const { top, bottom } = entry.getBoundingClientRect()
-        return bottom > box.top && top < box.bottom
+        return bottom > from && top < to
       })
       .map((entry) => entry.dataset.table ?? '')
     if (shown.some((name) => !names.has(name))) names = new Map(tables.map((t) => [label(t), t]))
     return shown.flatMap((name) => names.get(name) ?? [])
   }
 
-  async function request(group: Relation[]) {
-    const rows = await read(preloadStatement(db, group), fields)
-    return preloadedColumns(rows, group, full)
+  async function request(group: Relation[], signal: AbortSignal) {
+    const { read } = queries(transport(config, signal))
+    return preloadedColumns(await read(preloadStatement(db, group), fields), group, full)
+  }
+
+  function cancel() {
+    if (!flight) return
+    // Cancelled tables may be asked for again. A host that ignores the signal never answers.
+    for (const table of flight.tables) preloaded.delete(table)
+    flight.controller.abort()
   }
 
   async function run() {
@@ -121,7 +132,8 @@ export function preloader(ctx: Context, catalog: Catalog) {
     if (!group.length) return
     for (const table of group) preloaded.add(table)
     const opened = new Set<Relation>()
-    const found = request(group).then(
+    const controller = new AbortController()
+    const found = request(group, controller.signal).then(
       (answer) => {
         // The schema may have changed while the request was on its way.
         if (!catalog.kept) return new Map<Relation, unknown[][]>()
@@ -129,11 +141,11 @@ export function preloader(ctx: Context, catalog: Catalog) {
         return answer
       },
       () => {
-        if (!signal.aborted) state.set('preload', 'off')
+        if (!controller.signal.aborted) state.set('preload', 'off')
         return new Map<Relation, unknown[][]>()
       },
     )
-    flight = { tables: new Set(group), opened, found }
+    flight = { tables: new Set(group), opened, found, controller }
     await found
     flight = undefined
     // More may be on screen than fits one request.
@@ -149,22 +161,25 @@ export function preloader(ctx: Context, catalog: Catalog) {
     // Searching, filtering and a growing list redraw the entries.
     const redrawn = new MutationObserver(schedule)
     redrawn.observe(list, { childList: true, subtree: true })
-    // Also reports a sidebar that is shown again.
-    const resized = new ResizeObserver(schedule)
-    resized.observe(list)
+    // Reports a sidebar that is shown again or scrolled into the viewport.
+    const revealed = new IntersectionObserver(schedule)
+    revealed.observe(list)
     list.addEventListener('scroll', schedule, { passive: true, signal })
     document.addEventListener('visibilitychange', schedule, { signal })
     signal.addEventListener('abort', () => {
       clearTimeout(timer)
-      // Cancelled tables may be asked for again. A host that ignores the signal never answers.
-      for (const table of flight?.tables ?? []) preloaded.delete(table)
+      cancel()
       redrawn.disconnect()
-      resized.disconnect()
+      revealed.disconnect()
     })
   }
 
   return {
     schedule,
+    /** Frees the connection for a table that the request on its way does not cover. */
+    yieldTo(table: Relation) {
+      if (!flight?.tables.has(table)) cancel()
+    },
     race(table: Relation, normal: Promise<unknown[][]>) {
       if (!flight?.tables.has(table)) return normal
       flight.opened.add(table)

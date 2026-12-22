@@ -315,6 +315,8 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
           )
           preload?.schedule()
         },
+        /** Call before opening a table, which goes before reading ahead. */
+        yieldTo: (table: Relation) => preload?.yieldTo(table),
         /** The normal read, or an answer already on its way if that arrives first. */
         race: (table: Relation, read: Promise<unknown[][]>) =>
           preload ? preload.race(table, read) : read,

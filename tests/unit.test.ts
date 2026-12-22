@@ -911,6 +911,7 @@ describe('column preload', () => {
           expect(found.map((mark) => Number(mark.replace(/\D/g, '')))).toEqual(
             values.map((_, i) => i + 1),
           )
+        expect(sql).toMatch(/^SELECT /)
         expect(sql.split(' UNION ALL ')).toHaveLength(25)
         expect(sql.match(/ LIMIT 250 OFFSET 0\)/g)).toHaveLength(25)
         if (engine !== 'postgresql') expect(sql).toContain("'%%auto_increment%%'")
@@ -934,7 +935,8 @@ describe('column preload', () => {
       ['c1', 'int', 'NO', null, 1, 'int', 1, null, null],
       ['c2', 'int', 'NO', null, 0, 'int', 0, null, null],
     ])
-    for (const odd of [[], [row('other', 1, 1)], [row('t0', 1, 1).slice(0, 9)]])
+    expect(preloadedColumns([], group, 3).size).toBe(0)
+    for (const odd of [[row('other', 1, 1)], [row('t0', 1, 1).slice(0, 9)]])
       expect(() => preloadedColumns(odd, group, 3)).toThrow()
   })
 

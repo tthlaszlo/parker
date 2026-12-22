@@ -106,6 +106,7 @@ export async function mount(workspace: Context) {
   async function switchTable(table?: Relation) {
     controller?.abort()
     controller = new AbortController()
+    if (table) catalog.yieldTo(table)
     const signal = AbortSignal.any([controller.signal, workspace.signal])
     const ctx: Context = {
       ...workspace,

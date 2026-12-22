@@ -230,17 +230,24 @@ export function sample(extended = false) {
           : {}),
       }))
     if (sql.includes('information_schema.columns'))
-      return schemas[String(args[1])].map((field) => ({
-        field,
-        dtype: types.get(field) ?? 'varchar',
-        nullable: 'NO',
-        default_value: null,
-        pk: Number(field === 'id'),
-        native_type: null,
-        automatic: Number(extended && field === 'id'),
-        enum_values: field === 'status' ? ['Active', 'Draft', 'Archived'] : null,
-        reference_info: field === 'team_id' ? ['public', 'teams', 'id'] : null,
-      }))
+      // The parameters are pairs of schema and table, for one table or several.
+      return [...new Set(args.filter((_, i) => i % 2).map(String))].flatMap((entity) =>
+        schemas[entity].map((field, i) => ({
+          field,
+          dtype: types.get(field) ?? 'varchar',
+          nullable: 'NO',
+          default_value: null,
+          pk: Number(field === 'id'),
+          native_type: null,
+          automatic: Number(extended && field === 'id'),
+          enum_values: field === 'status' ? ['Active', 'Draft', 'Archived'] : null,
+          reference_info: field === 'team_id' ? ['public', 'teams', 'id'] : null,
+          owner_schema: 'public',
+          owner_name: entity,
+          column_position: i + 1,
+          column_total: schemas[entity].length,
+        })),
+      )
     if (
       /FROM (pg_indexes|pg_constraint|information_schema.statistics|information_schema.key_column_usage)/.test(
         sql,
