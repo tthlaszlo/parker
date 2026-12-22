@@ -6,18 +6,17 @@ import type { Statement } from '../types'
 export async function sizedCatalog(
   ctx: Context,
   db: ReturnType<typeof dialect>,
-  all: (make: (offset: number) => Statement, batch: number) => Promise<unknown[][]>,
-  batch: number,
+  load: (make: (offset: number, size: number) => Statement) => Promise<unknown[][]>,
 ) {
   ctx.signal.throwIfAborted()
   const projection = diskProjection(ctx.config.dialect)
   let rows: unknown[][]
   try {
-    rows = await all((offset) => db.tables(offset, projection), batch)
+    rows = await load((offset, size) => db.tables(offset, size, projection))
   } catch (error) {
     if (ctx.signal.aborted) throw error
     // Restricted hosts may allow the plain catalog only.
-    rows = await all(db.tables, batch)
+    rows = await load(db.tables)
   }
   return rows.map(([schema, name, kind, bytes]) => [
     schema,

@@ -1,4 +1,5 @@
-import { bar, button, type Context, el, loading } from '../core/ui'
+import { gridSkeleton } from '../components/grid'
+import { bar, button, type Context, el } from '../core/ui'
 import { fieldFromColumn } from '../dialects/fields'
 import { showCreate } from '../dialects/mysql-structure'
 import { dialect, limit, type Table } from '../dialects/sql'
@@ -19,6 +20,8 @@ export async function inspect(
     names: string[],
   ) => Promise<{ columns: string[]; rows: unknown[][] }>,
   navigate: (target: Table) => (() => void) | undefined,
+  // MariaDB has to open every table to find incoming references.
+  deferReferences: boolean,
 ) {
   const db = dialect(ctx.config)
   const pg = ctx.config.dialect === 'postgresql'
@@ -30,10 +33,16 @@ export async function inspect(
       operation: 'structure',
     })
   }
-  function card(title: string) {
+  function placeholder(rows = 2, columns = 2, step = 42) {
+    const panel = el('div')
+    panel.setAttribute('role', 'status')
+    panel.append(el('span', l.loading, 'sr'), gridSkeleton(rows, columns, step))
+    return panel
+  }
+  function card(title: string, rows?: number, columns?: number, step?: number) {
     const section = el('section', '', 'card')
     section.setAttribute('aria-label', title)
-    section.append(bar(el('strong', title)), loading(ctx.i18n))
+    section.append(bar(el('strong', title)), placeholder(rows, columns, step))
     content.append(section)
     return section
   }
@@ -58,7 +67,8 @@ export async function inspect(
     }
     return line
   }
-  function showColumns(rows: unknown[][]) {
+  // Opening the table already loaded everything except exact types and generation details.
+  function showColumns(rows: unknown[][], pending = false) {
     const details = new Map(rows.map((row) => [row[0], row]))
     const wrap = el('div', '', 'catalog-columns')
     const table = el('table')
@@ -71,7 +81,7 @@ export async function inspect(
       const field = fieldFromColumn(row)
       const ref = field.reference
       const detail = details.get(field.name)
-      const type = detail?.[1] ?? row[1]
+      const type = detail?.[1] ?? (pg ? row[1] : (row[5] ?? row[1]))
       const generation = detail?.[2]
       const tr = body.insertRow()
       const copy = button(
@@ -92,7 +102,12 @@ export async function inspect(
       flags.append(el('span', field.nullable ? l.nullable : 'NOT NULL'))
       tr.insertCell().textContent = String(field.fallback ?? '—')
       tr.insertCell().textContent = String(
-        generation ?? (field.automatic && !field.fallback ? l.automatic : '—'),
+        generation ??
+          (field.automatic && pending
+            ? '…'
+            : field.automatic && !field.fallback
+              ? l.automatic
+              : '—'),
       )
       return [field.name, type, row[2], field.fallback, generation]
     })
@@ -136,6 +151,7 @@ export async function inspect(
       report(error)
     }
   }
+  showColumns([], true)
   const constraintsCard = card(l.constraints)
   const indexesCard = card(l.indexes)
   tools.append(
@@ -145,11 +161,26 @@ export async function inspect(
   const references = card(l.referencedBy)
   const security = pg && card(l.rowSecurity)
   const policies = pg && card(l.policies)
-  const ddl = card(l.ddlPreview)
-  const columns = await load('columns', columnsCard)
+  const ddl = card(l.ddlPreview, 6, 1, 20)
+  // MySQL-family metadata is complete unless a column is generated.
+  const columns =
+    pg || meta.some((row) => fieldFromColumn(row).automatic)
+      ? await load('columns', columnsCard)
+      : undefined
   const constraints = await load('constraints', constraintsCard)
   const indexes = await load('indexes', indexesCard)
-  await load('referencedBy', references)
+  if (deferReferences) {
+    const note = el('p', l.slowReferences + ' ')
+    note.append(
+      button(l.findReferences, () => {
+        note.replaceWith(placeholder())
+        ctx.run(async () => {
+          await load('referencedBy', references)
+        })
+      }),
+    )
+    references.lastElementChild?.replaceWith(note)
+  } else await load('referencedBy', references)
   if (!ctx.main.contains(content)) return
   let text: unknown
   if (security && policies) {

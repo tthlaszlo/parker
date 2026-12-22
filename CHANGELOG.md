@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Showed known columns at once and skeletons for the other sections while **Structure** loads, and kept column names on one line.
+- Kept scrolling smooth in long table lists by holding only nearby rows in the document.
+- Fixed opening tables and **Structure** on MariaDB servers with very large catalogs, where column and constraint reads scanned every table. Incoming references load on request above 1,000 tables.
+- Loaded large table lists in fewer requests by growing catalog pages. Set `batchSizes.tables` to keep a fixed size.
 - Reused column metadata when reopening a table, saving one request per visit. Refresh the schema to pick up changes made outside Parker.
 - Kept the sidebar header on one row and wrapped the table actions as one group in narrow layouts.
 - Disabled **Stage change** until the cell value changes.

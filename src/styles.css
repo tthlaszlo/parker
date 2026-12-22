@@ -155,6 +155,9 @@ button:disabled {
   overflow: auto;
   min-height: 48px;
 }
+.block {
+  display: flow-root;
+}
 .list button {
   display: block;
   text-align: left;
@@ -842,6 +845,9 @@ summary.group {
 details .loading {
   height: 32px;
 }
+.card .loading {
+  height: 72px;
+}
 details p,
 main > p,
 .list p,
@@ -1292,17 +1298,29 @@ dialog.draft::backdrop {
   font-size: 12px;
 }
 .catalog-columns :is(td, th) {
-  padding: 8px 14px;
+  padding: 8px 10px;
   border-top: 1px solid var(--line);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  min-width: 100px;
+  min-width: 76px;
+}
+.catalog-columns :is(td, th):first-child {
+  padding-left: 14px;
+}
+.catalog-columns td:nth-child(2) {
+  min-width: 108px;
+}
+.catalog-columns td:last-child {
+  min-width: 130px;
+}
+.catalog-columns button {
+  white-space: nowrap;
 }
 .catalog-columns th {
   color: var(--muted);
 }
 .catalog-columns td:nth-child(3) {
-  min-width: 160px;
+  min-width: 130px;
 }
 .catalog-columns strong {
   display: inline-block;
@@ -1375,6 +1393,25 @@ dialog.draft::backdrop {
   width: min(var(--length), 80%);
   height: 10px;
 }
+.card .skeleton {
+  position: relative;
+  z-index: auto;
+  overflow: hidden;
+}
+.card .skeleton span {
+  flex: 1;
+  padding-left: 14px;
+  border: none;
+}
+.card .skeleton span::before {
+  width: min(var(--length), 80%);
+  height: 10px;
+}
+.card .skeleton > div:first-child {
+  background: none;
+  color: inherit;
+}
+.card .skeleton > div:last-child,
 .related-data .skeleton > div:last-child {
   border: none;
 }

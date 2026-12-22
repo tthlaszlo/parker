@@ -44,6 +44,8 @@ export const sqlLabels = {
   generated: 'Generated',
   copyColumn: 'Copy column name',
   referencedBy: 'Referenced by',
+  findReferences: 'Find references',
+  slowReferences: 'This search reads every table and can take a while.',
   rowSecurity: 'Row level security',
   rlsEnabled: 'RLS enabled',
   rlsDisabled: 'RLS disabled',

@@ -247,6 +247,61 @@ for (const state of ['structure', 'mysql-structure', 'mariadb-structure']) {
   })
 }
 
+for (const state of ['structure-loading', 'structure-loading-dark']) {
+  test(`studio / ${state}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=parker-studio--${state}&viewMode=story`)
+    const studio = page.locator('parker-studio')
+    // Known columns appear at once. Only the generation details are still loading.
+    const columns = studio.getByRole('table', { name: 'Columns' })
+    await expect(columns.getByRole('row', { name: /^id\b/ })).toContainText('PKNOT NULL')
+    await expect(columns.getByRole('row', { name: /^id\b/ })).toContainText('…')
+    const cards = studio.locator('.structure .card:not(.columns-card)')
+    await expect(cards).toHaveCount(state === 'structure-loading' ? 6 : 4)
+    for (const card of await cards.all()) {
+      await expect(card.getByRole('status')).toHaveText('Loading')
+      expect((await card.locator('.skeleton').boundingBox())?.height).toBeGreaterThan(60)
+    }
+  })
+}
+
+for (const state of ['structure', 'mariadb-structure']) {
+  test(`studio / column names stay on one line in ${state}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=parker-studio--${state}&viewMode=story`)
+    const table = page.locator('parker-studio').getByRole('table', { name: 'Columns' })
+    await expect(table).toBeVisible()
+    const heights = await table
+      .getByRole('button')
+      .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().height))
+    expect(heights.length).toBeGreaterThan(3)
+    expect(Math.max(...heights)).toBeLessThan(36)
+    // Common types and flags fit too, so a regular pane needs no sideways scrolling.
+    if (state === 'structure') return
+    for (const text of ['varchar(255)', 'AUTO_INCREMENT']) {
+      const lines = await table
+        .getByRole('cell', { name: text, exact: true })
+        .first()
+        .evaluate((node) => {
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          return range.getClientRects().length
+        })
+      expect(lines).toBe(1)
+    }
+  })
+}
+
+test('studio / large-catalog-structure', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--large-catalog-structure&viewMode=story')
+  const studio = page.locator('parker-studio')
+  await expect(studio.locator('.structure pre')).toContainText('ENGINE=InnoDB')
+  const references = studio.getByRole('region', { name: 'Referenced by' })
+  await expect(references).toContainText('reads every table')
+  expect(await references.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
+  await references.getByRole('button', { name: 'Find references' }).click()
+  await expect(references).toContainText('No entries')
+  await expect(references).not.toContainText('reads every table')
+})
+
 for (const [state, text] of [
   ['default', '<b>Design</b>'],
   ['loading', 'Loading'],

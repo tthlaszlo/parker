@@ -26,10 +26,14 @@ function queries(send: Context['send']) {
     }
     return task
   }
-  async function all(make: (offset: number) => Statement, batch: number) {
+  async function all(
+    make: (offset: number, size: number) => Statement,
+    batch: number,
+    max = batch,
+  ) {
     const rows: unknown[][] = []
     for (;;) {
-      const statement = make(rows.length)
+      const statement = make(rows.length, batch)
       const names = statement.sql.includes('AS entity')
         ? ['ns', 'entity', 'kind', 'disk_bytes']
         : [
@@ -50,6 +54,7 @@ function queries(send: Context['send']) {
       for (const row of page.rows)
         rows.push(reorder ? positions.map((position) => row[position]) : row)
       if (page.rows.length < batch) return rows
+      batch = Math.min(batch * 10, max)
     }
   }
   return { query, all }
@@ -81,23 +86,20 @@ export async function mount(workspace: Context) {
     flags = c.features
   const { all, query } = queries(workspace.send)
   const tables = await relations(workspace, async () => {
+    // Each catalog page costs the server a full listing, so later pages grow unless the host sets a size.
     const batch = limit(c.batchSizes?.tables, 250)
+    const load = (make: Parameters<typeof all>[0]) =>
+      all(make, batch, c.batchSizes?.tables ? batch : 100000)
     return state.get('diskUsage') === 'true'
-      ? await (await import('./disk')).sizedCatalog(workspace, db, all, batch)
-      : await all(db.tables, batch)
+      ? await (await import('./disk')).sizedCatalog(workspace, db, load)
+      : await load(db.tables)
   })
   if (!main.querySelector('.loading')) return
   const label = (t: Table) => (c.dialect === 'postgresql' ? db.table(t) : t.name)
   const initial = tables.find((x) => label(x) === state.get('table')) ?? tables[0]
   const ddl = !flags?.readOnly && !flags?.schemaReadOnly && flags?.schemaEditor !== false
   const extras: HTMLElement[] = []
-  const objects = db.catalogObjects
-  if (objects) {
-    const labelsByKind = {
-      enums: [l.schemaName, l.type, l.values],
-      roles: [l.role, l.login],
-      policies: [l.schemaName, l.table, l.policy, l.command],
-    }
+  if (c.dialect === 'postgresql') {
     for (const kind of ['enums', 'roles', 'policies'] as const) {
       const section = el('details')
       section.append(el('summary', l[kind], 'group'))
@@ -107,27 +109,8 @@ export async function mount(workspace: Context) {
         section.append(pending)
         workspace.run(async () => {
           try {
-            const { rows } = await query({ sql: objects[kind] })
-            const list = el('div')
-            for (const row of rows) {
-              const name = String(row[row.length - 2])
-              const item = tool(
-                'table',
-                name,
-                () => {
-                  const info = el('div')
-                  labelsByKind[kind].forEach((caption, i) => {
-                    info.append(bar(el('strong', caption), el('span', show(row[i]), 'mono')))
-                  })
-                  dialog(workspace, name, info, () => {}, l.close)
-                },
-                true,
-              )
-              item.title = row.map(show).join(' · ')
-              list.append(item)
-            }
-            if (!rows.length) list.append(el('p', l.noEntries))
-            pending.replaceWith(list)
+            const { objectList } = await import('./objects')
+            pending.replaceWith(await objectList(workspace, kind, query))
           } finally {
             pending.remove()
           }
@@ -583,10 +566,19 @@ export async function mount(workspace: Context) {
           run(async () => {
             const { inspect } = await import('./structure')
             if (main.contains(content))
-              await inspect(ctx, t, meta, content, columnsCard, tools, query, (target) =>
-                tables.some((row) => row.schema === target.schema && row.name === target.name)
-                  ? () => open(label(target))
-                  : undefined,
+              await inspect(
+                ctx,
+                t,
+                meta,
+                content,
+                columnsCard,
+                tools,
+                query,
+                (target) =>
+                  tables.some((row) => row.schema === target.schema && row.name === target.name)
+                    ? () => open(label(target))
+                    : undefined,
+                c.dialect === 'mariadb' && tables.length > 1000,
               )
           })
         } else {
