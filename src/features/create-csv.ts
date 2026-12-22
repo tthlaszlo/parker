@@ -171,12 +171,9 @@ export function createCsv(ctx: Context, schema: string, label: (t: Table) => str
     }
     let failed = false
     try {
-      // Also when the statement fails: it may have been applied.
-      ctx.state.forget()
-      await ctx.send({ type: 'query', sql: ddl })
+      await ctx.state.change(ctx.signal, () => ctx.send({ type: 'query', sql: ddl }))
       created = true
       if (ctx.signal.aborted) return
-      ctx.state.forget()
       ctx.state.delete('schema')
       status.textContent = l.seed + ' · ' + count()
       for (const row of rows) {

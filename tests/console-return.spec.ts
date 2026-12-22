@@ -5,6 +5,10 @@ type Options = { count?: number; keepAlive?: boolean; slow?: boolean }
 type Host = {
   log: string[]
   names: string[]
+  /** A listed table that reports no columns. */
+  bare: string
+  /** Holds column reads. */
+  wait: boolean
   /** Holds catalog pages after the first one. */
   slow: boolean
   cancelled: number
@@ -21,7 +25,7 @@ async function connect(
     (node, { count, keepAlive, slow }) => {
       const element = node as Fixture
       const names = Array.from({ length: count }, (_, i) => `t${String(i).padStart(4, '0')}`)
-      const host: Host = { log: [], names, slow, cancelled: 0, release() {} }
+      const host: Host = { log: [], names, bare: '', wait: false, slow, cancelled: 0, release() {} }
       element.host = host
       const held = () =>
         new Promise<void>((resolve) => {
@@ -48,7 +52,8 @@ async function connect(
             const early = sql.includes('AS owner_name')
             const name = early ? host.names[0] : String(Object.values(params)[1])
             host.log.push(`columns ${name}`)
-            if (!host.names.includes(name)) return []
+            if (host.wait) await held()
+            if (!host.names.includes(name) || name === host.bare) return []
             const id = ['id', 'integer', 'NO', null, 1]
             return [early ? [...id, null, null, null, null, 'public', name] : id]
           }
@@ -60,6 +65,13 @@ async function connect(
           }
           host.log.push('console')
           const created = /CREATE TABLE (\w+)/.exec(sql)?.[1]
+          if (sql.includes('unattended')) {
+            // Like fetch: the request ends at once and the server finishes later.
+            void held().then(() => host.names.push(created ?? ''))
+            return new Promise((_, reject) => {
+              signal.addEventListener('abort', () => reject(signal.reason))
+            })
+          }
           if (created) host.names.push(created)
           const dropped = /DROP TABLE (\w+)/.exec(sql)?.[1]
           if (dropped) host.names = host.names.filter((name) => name !== dropped)
@@ -148,6 +160,59 @@ test('reads the schema again after a statement left while running', async ({ pag
   await browse(studio)
   await shown(studio, 't0000')
   expect(await take()).toContain('tables')
+})
+
+test('reads the schema again after a cancelled statement that the server finishes', async ({
+  page,
+}) => {
+  const studio = await start(page)
+  const { take, release } = host(studio)
+  await button(studio, 'SQL console').click()
+  await studio.locator('.cm-content').fill('CREATE TABLE added (id int) -- unattended')
+  await take()
+  await button(studio, 'Run').click()
+  await expect.poll(take).toEqual(['console'])
+  await browse(studio)
+  await shown(studio, 't0000')
+  await expect(button(studio, 't0001')).toBeVisible()
+  await expect(button(studio, 'added')).toHaveCount(0)
+  await release()
+  await visit(studio)
+  await browse(studio)
+  await expect(button(studio, 'added')).toBeVisible()
+  // From then on the list is kept again.
+  await expect(studio.getByText('Loading the rest of the tables…')).toHaveCount(0)
+  await visit(studio)
+  await take()
+  await browse(studio)
+  await shown(studio, 't0000')
+  expect(await take()).toEqual(['rows t0000'])
+})
+
+test('reads columns again after a failure in a view that outlived the kept schema', async ({
+  page,
+}) => {
+  const studio = await start(page)
+  const { take, set, release } = host(studio)
+  await button(studio, 'SQL console').click()
+  await studio.locator('.cm-content').fill('ALTER TABLE t0000 ADD note text -- hang')
+  await take()
+  await button(studio, 'Run').click()
+  await expect.poll(take).toEqual(['console'])
+  await browse(studio)
+  await shown(studio, 't0000')
+  await expect(button(studio, 't0001')).toBeVisible()
+  await release()
+  await set({ names: ['t0001'] })
+  await button(studio, 'Refresh data').click()
+  await expect(studio.getByRole('alert')).toContainText('Missing table t0000')
+  await set({ names: ['t0000', 't0001'] })
+  await button(studio, 't0001').click()
+  await shown(studio, 't0001')
+  await take()
+  await button(studio, 't0000').click()
+  await shown(studio, 't0000')
+  expect(await take()).toEqual(['columns t0000', 'rows t0000'])
 })
 
 test('keeps the schema after statements that only read or write rows', async ({ page }) => {
@@ -289,4 +354,35 @@ test('recovers when a kept table is gone from the server', async ({ page }) => {
   await shown(studio, 't0001')
   await expect(button(studio, 't0000')).toHaveCount(0)
   expect(await take()).toContain('tables')
+})
+
+test('reloads once for a listed table without columns and keeps an open dialog', async ({
+  page,
+}) => {
+  const studio = await start(page)
+  const { take, set, release } = host(studio)
+  await expect(button(studio, 't0001')).toBeVisible()
+  await visit(studio)
+  await browse(studio)
+  await shown(studio, 't0000')
+  await set({ bare: 't0001', wait: true })
+  await button(studio, 't0001').click()
+  await button(studio, 'Settings').click()
+  await take()
+  await release()
+  const alert = studio.getByRole('alert').filter({ hasText: 'No visible columns' })
+  await expect(alert).toHaveCount(1)
+  await expect(studio.getByRole('dialog')).toBeVisible()
+  expect(await take()).toEqual([])
+  await page.keyboard.press('Escape')
+  await set({ wait: false })
+  await button(studio, 'Retry loading table').click()
+  // Without a dialog the list is read again once, and then the table is reported.
+  await expect(alert).toHaveCount(1)
+  await expect(button(studio, 't0000')).toBeVisible()
+  await expect(studio.getByText('Loading the rest of the tables…')).toHaveCount(0)
+  expect(await take()).toContain('tables')
+  await button(studio, 'Retry loading table').click()
+  await expect.poll(take).toEqual(['columns t0001'])
+  await expect(alert).toHaveCount(1)
 })

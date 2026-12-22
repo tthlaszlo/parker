@@ -85,7 +85,7 @@ export async function mount(workspace: Context) {
   }
   const create = ddl ? button(l.createTable, () => {}) : undefined
   // Outlives this view until the schema may have changed.
-  const columnCache = state.columns
+  const columnCache = catalog.columns
   let controller: AbortController | undefined
   let chosen = false
   const { head, header, open, choose } = navigation(

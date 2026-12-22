@@ -74,17 +74,13 @@ export function openConsole(ctx: Context, initial?: Statement) {
         timer.remove()
       }
       ctx.signal.addEventListener('abort', stop)
-      // Forgotten when sent, and again when done: a list read meanwhile may be outdated.
-      const keeps = keepsSchema(sql)
-      if (!keeps) state.forget()
+      const request = () =>
+        send(kv ? { type: 'command', args: values } : { type: 'query', sql, params: values })
       let data: Awaited<ReturnType<typeof send>>
       try {
-        data = await send(
-          kv ? { type: 'command', args: values } : { type: 'query', sql, params: values },
-        )
+        data = await (keepsSchema(sql) ? request() : state.change(ctx.signal, request))
         ctx.signal.throwIfAborted()
       } finally {
-        if (!keeps) state.forget()
         stop()
         ctx.signal.removeEventListener('abort', stop)
       }

@@ -6,14 +6,32 @@ import type { Context } from './ui'
 export class Session extends Map<string, string> {
   /** The table list, loading or complete, so that the next view can show it at once. */
   listing?: ReturnType<typeof createListing>
-  /** Columns of recently opened tables in that list. Row data is never kept. */
-  columns = new Map<Relation, unknown[][]>()
+  private unsettled = false
   /** The schema may have changed, so the next view reads the list and the columns again. */
   forget() {
     const { listing } = this
     this.listing = undefined
-    this.columns = new Map()
     listing?.release()
+  }
+  /** Sends a request that may change the schema. It may be applied even when it fails. */
+  async change<T>(signal: AbortSignal, send: () => Promise<T>) {
+    this.forget()
+    try {
+      return await send()
+    } finally {
+      // The server may still be working on a cancelled request, so the next list is not kept.
+      // One that was started meanwhile is forgotten here.
+      this.unsettled = signal.aborted && !this.listing
+      this.forget()
+    }
+  }
+  /** The kept list, or a new one unless that has failed. */
+  list(create: () => NonNullable<Session['listing']>) {
+    if (this.listing && this.listing.status !== 'failed') return this.listing
+    const listing = create()
+    this.listing = this.unsettled ? undefined : listing
+    this.unsettled = false
+    return listing
   }
   override clear() {
     this.forget()
@@ -155,6 +173,8 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
   let view: Pick<Context, 'signal' | 'fail'> = ctx
   const sized = state.get('diskUsage') === 'true'
   const tables: Relation[] = []
+  // Columns of recently opened tables. Row data is never kept.
+  const columns = new Map<Relation, unknown[][]>()
   const listeners: ((grown: boolean) => void)[] = []
   // 'waiting' is 'loading' with an action held back until every table is listed.
   let status: 'loading' | 'waiting' | 'failed' | 'complete' = 'loading'
@@ -270,6 +290,7 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
       const current = (listed: boolean) => listed && !next.signal.aborted
       return {
         tables,
+        columns,
         /** Whether nothing was listed before this view. */
         fresh: !reused,
         get status() {
@@ -316,16 +337,15 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
           shown = { table: table.name, columns }
           saveNames()
         },
-        /** A failed read may mean that the schema changed outside Parker. */
+        /** A failed read may mean that the table changed outside Parker. */
         drop(table: Relation) {
-          // Requests cancelled by leaving the view say nothing about the schema.
-          if (next.signal.aborted) return
-          state.columns.delete(table)
-          state.listing = undefined
+          // Requests cancelled by leaving the view say nothing about the table.
+          if (!next.signal.aborted) columns.delete(table)
         },
         /** Reloads for a table without columns that an earlier view listed: it may be gone. */
         vanished() {
-          if (!reused) return false
+          // A reload would close a dialog opened in the meantime.
+          if (!reused || next.root.querySelector('dialog[open]')) return false
           state.forget()
           next.refresh()
           return true
@@ -338,11 +358,6 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
 
 /** Shows the list that the session kept, or starts a new one. */
 export function openCatalog(ctx: Context, db: ReturnType<typeof dialect>, batch: number) {
-  const { state } = ctx
-  if (!state.listing || state.listing.status === 'failed') {
-    state.forget()
-    state.listing = createListing(ctx, db, batch)
-  }
-  return state.listing.open(ctx)
+  return ctx.state.list(() => createListing(ctx, db, batch)).open(ctx)
 }
 export type Catalog = ReturnType<typeof openCatalog>

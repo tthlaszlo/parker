@@ -744,10 +744,11 @@ describe('catalog', () => {
   it('releases the list and the columns when the session is cleared', async () => {
     const { catalog, state } = open(() => [row('a')])
     await catalog.ready
-    state.columns.set(catalog.tables[0], [['id']])
+    catalog.columns.set(catalog.tables[0], [['id']])
     state.clear()
     expect(state.listing).toBeUndefined()
-    expect(state.columns.size).toBe(0)
+    const next = open(() => [row('a')], state)
+    expect(next.catalog.columns.size).toBe(0)
   })
 
   const names = 'field dtype nullable default_value pk native_type automatic enum_values'.split(' ')
@@ -830,6 +831,8 @@ describe('console text', () => {
     'INSERT INTO users (name) VALUES (1)',
     'update users set a = 1; DELETE FROM users',
     'EXPLAIN DELETE FROM users',
+    'SELECT 1; -- done',
+    '-- note\r\nSELECT 1',
     '',
   ])
     it(`keeps the schema for ${JSON.stringify(sql)}`, () => {
@@ -853,6 +856,15 @@ describe('console text', () => {
     '/*! CREATE TABLE t (id int) */',
     'SELECT 1 /*M!100100 INTO t */',
     'SELECT * INTO copy FROM t',
+    // PostgreSQL before 15 reads a number and a keyword here.
+    'SELECT 1INTO copy',
+    "SELECT ';insert', 1 INTO copy",
+    "SELECT ';-- ', 1 INTO copy",
+    '-- first; update later\nDROP TABLE t',
+    '# first; show later\nDROP TABLE t',
+    // Only PostgreSQL ends the comment at a lone carriage return.
+    '-- a\rSELECT 1\nDROP TABLE t',
+    '-- a\rDROP TABLE t\nSELECT 1',
     'EXPLAIN ANALYZE CREATE TABLE t AS SELECT 1',
     'EXPLAIN (ANALYSE) SELECT 1',
     'INSERT INTO t VALUES (1); CREATE TABLE u (id int)',
