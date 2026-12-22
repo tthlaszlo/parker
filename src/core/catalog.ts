@@ -235,17 +235,21 @@ export async function openCatalog(
     tables,
     /** False only when the complete list lacks the table. */
     has: (table: Table) => !complete || tables.some((t) => same(t, table)),
-    /** Keeps the editor's completion names for the shown table, also as the list grows. */
-    completion(shown: Table, fields: string[]) {
-      names = () =>
+    /** Keeps the names the editor completes, also as the list grows. */
+    completion(shown: Table, columns: string[]) {
+      names = () => {
+        const known = tables.map((t) => t.name)
+        // A partial list adds to the previous names instead of replacing them.
+        const previous = complete ? [] : JSON.parse(state.get('schema') ?? '{"names":[]}').names
         state.set(
           'schema',
           JSON.stringify({
-            // A partial list adds to the previous names instead of replacing them.
-            ...(complete ? {} : JSON.parse(state.get('schema') ?? '{}')),
-            ...Object.fromEntries(tables.map((t) => [t.name, t === shown ? fields : []])),
+            table: shown.name,
+            columns,
+            names: [...new Set([...previous, ...known])],
           }),
         )
+      }
       names()
     },
     /** Redraws a list of the tables as it grows, keeping its place. */
