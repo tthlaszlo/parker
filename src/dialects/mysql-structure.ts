@@ -51,23 +51,25 @@ export function mysqlQuery(
       ${maria ? 'NULL' : 's.expression'} AS expr FROM information_schema.statistics s
       WHERE table_schema=${bind(t.schema)} AND table_name=${bind(t.name)} ORDER BY index_name,seq_in_index ${page}`
     if (key === 'referencedBy') {
-      // MariaDB opens every table of every database unless a constant names the referencing one.
-      const own = maria && !others
-      const rules = () =>
-        own
-          ? `${view('table_name,update_rule,delete_rule', 'referential_constraints', `constraint_schema=${bind(t.schema)}`)} r
-        ON r.table_name=k.table_name AND r.constraint_name=k.constraint_name`
-          : `LEFT JOIN information_schema.referential_constraints r ON r.constraint_schema=k.constraint_schema
-        AND r.table_name=k.table_name AND r.constraint_name=k.constraint_name`
-      const source = () => (maria ? `k.table_schema${own ? '=' : '<>'}${bind(t.schema)} AND ` : '')
-      return `SELECT k.table_schema AS source_schema,k.table_name AS source_table,k.constraint_name AS cname,
+      const fields = `SELECT k.table_schema AS source_schema,k.table_name AS source_table,k.constraint_name AS cname,
       'FOREIGN KEY' AS kind,k.column_name AS part,k.referenced_table_schema AS target_schema,
       k.referenced_table_name AS target_table,k.referenced_column_name AS target_column,
-      r.update_rule AS on_update,r.delete_rule AS on_delete,NULL AS clause
-      FROM information_schema.key_column_usage k
-      ${rules()}
-      WHERE ${source()}k.referenced_table_schema=${bind(t.schema)} AND k.referenced_table_name=${bind(t.name)}
-      ORDER BY k.table_schema,k.table_name,k.constraint_name,k.ordinal_position ${page}`
+      r.update_rule AS on_update,r.delete_rule AS on_delete,NULL AS clause`
+      const target = `WHERE k.referenced_table_schema=${bind(t.schema)} AND k.referenced_table_name=${bind(t.name)}`
+      const match = `r ON r.constraint_schema=k.constraint_schema
+        AND r.table_name=k.table_name AND r.constraint_name=k.constraint_name`
+      const order = `ORDER BY k.table_schema,k.table_name,k.constraint_name,k.ordinal_position ${page}`
+      if (!maria)
+        return `${fields} FROM information_schema.key_column_usage k
+      LEFT JOIN information_schema.referential_constraints ${match} ${target} ${order}`
+      // MariaDB opens every table of every database unless a constant names the referencing one.
+      // Its catalog ignores case, but servers can hold databases that differ only by case.
+      const source = (column: string) =>
+        others ? `BINARY ${column}<>${bind(t.schema)}` : `${column}=${bind(t.schema)}`
+      return `${fields} FROM (SELECT * FROM information_schema.key_column_usage k
+        ${target} AND ${source('k.table_schema')}) k
+      ${view('constraint_schema,table_name,update_rule,delete_rule', 'referential_constraints', source('constraint_schema'))}
+        ${match} ${order}`
     }
     const owned = (owner = 'constraint') =>
       `${owner}_schema=${bind(t.schema)} AND table_name=${bind(t.name)}`

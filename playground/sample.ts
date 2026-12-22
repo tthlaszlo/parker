@@ -145,9 +145,9 @@ export function sample(extended = false) {
         on_update: 'CASCADE',
         on_delete: 'CASCADE',
       }
-      // The referenced table is bound last. MariaDB searches other databases in a separate query.
-      if (sql.includes('k.referenced_table_name=')) {
-        if (!extended || args.at(-1) !== 'teams') return []
+      if (sql.includes('WHERE k.referenced_table_schema')) {
+        if (!extended || entity !== 'teams') return []
+        // MariaDB searches other databases in a separate query.
         return [sql.includes('k.table_schema<>') ? { ...fk, source_schema: 'archive' } : fk]
       }
       if (entity === 'teams') return [base]

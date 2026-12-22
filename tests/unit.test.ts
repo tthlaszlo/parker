@@ -22,9 +22,9 @@ describe('SQL', () => {
       const target = { schema: 'work', name: 'odd`name' }
       expect(showCreate(db, target).sql).toBe('SHOW CREATE TABLE `work`.`odd``name`')
       const query = mysqlQuery(db, target, 'referencedBy', 1, 3, engine === 'mariadb')
-      // MariaDB also names the referencing schema, in both of its sources.
+      // MariaDB also names the referencing schema, after the table both engines bind first.
       expect(query.params).toEqual(
-        engine === 'mariadb' ? ['work', 'work', 'work', 'odd`name'] : ['work', 'odd`name'],
+        engine === 'mariadb' ? ['work', 'odd`name', 'work', 'work'] : ['work', 'odd`name'],
       )
       expect(query.sql).not.toContain(target.name)
       expect(query.sql).toContain('LIMIT 1 OFFSET 3')
@@ -39,17 +39,22 @@ describe('SQL', () => {
   it('separates MariaDB references from other databases and numbers parameters in order', () => {
     const db = dialect({ dialect: 'mariadb', parameters: { style: 'numbered' } })
     const read = (others: boolean) => mysqlQuery(db, t, 'referencedBy', 2, 0, true, others)
+    const target = 'WHERE k.referenced_table_schema=$1 AND k.referenced_table_name=$2'
     const own = read(false)
-    expect(own.sql).toContain('WHERE constraint_schema=$1)')
-    expect(own.sql).toContain(
-      'WHERE k.table_schema=$2 AND k.referenced_table_schema=$3 AND k.referenced_table_name=$4',
-    )
-    expect(own.params).toEqual(['public', 'public', 'public', 'items'])
+    expect(own.sql).toContain(target + ' AND k.table_schema=$3)')
+    expect(own.sql).toContain('WHERE constraint_schema=$4)')
+    expect(own.params).toEqual(['public', 'items', 'public', 'public'])
     const others = read(true)
-    expect(others.sql).toContain(
-      'WHERE k.table_schema<>$1 AND k.referenced_table_schema=$2 AND k.referenced_table_name=$3',
-    )
-    expect(others.params).toEqual(['public', 'public', 'items'])
+    expect(others.sql).toContain(target + ' AND BINARY k.table_schema<>$3)')
+    expect(others.sql).toContain('WHERE BINARY constraint_schema<>$4)')
+    expect(others.params).toEqual(own.params)
+    const named = dialect({ dialect: 'mariadb', parameters: { style: 'named' } })
+    expect(mysqlQuery(named, t, 'referencedBy', 2, 0, true).params).toEqual({
+      p1: 'public',
+      p2: 'items',
+      p3: 'public',
+      p4: 'public',
+    })
     const mysql = mysqlQuery(db, t, 'referencedBy', 2, 0, false)
     expect(mysql.sql).toContain('WHERE k.referenced_table_schema=$1')
   })

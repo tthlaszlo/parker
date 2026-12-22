@@ -160,14 +160,21 @@ for (const engine of Object.keys(images) as Engine[]) {
           expect(plan).toContain('Scanned 0 databases')
           expect(plan).not.toContain('Scanned all databases')
         }
-        // A reference from another database, which only the on-demand search reads.
+        // References from other databases, which only the on-demand search reads. One name differs
+        // only by case, and the account may only read it, which hides its referential rules.
         root(`CREATE DATABASE archive;
           CREATE TABLE archive.history (g INTEGER, i INTEGER, CONSTRAINT history_entry
             FOREIGN KEY (g,i) REFERENCES fixture.entries(group_id,item) ON DELETE CASCADE);
-          GRANT SELECT, REFERENCES ON archive.* TO 'fixture'@'%'`)
+          CREATE DATABASE Fixture;
+          CREATE TABLE Fixture.copies (g INTEGER, i INTEGER, CONSTRAINT copied_entry
+            FOREIGN KEY (g,i) REFERENCES fixture.entries(group_id,item));
+          GRANT SELECT, REFERENCES ON archive.* TO 'fixture'@'%';
+          GRANT SELECT ON Fixture.* TO 'fixture'@'%'`)
         const own = catalogSection(db, engine, target, 'referencedBy', 250).statement(0)
-        const plan = await query({ sql: `EXPLAIN ${own.sql}`, params: own.params })
-        expect(JSON.stringify(plan.rows)).not.toContain('Scanned all databases')
+        const { rows } = await query({ sql: `EXPLAIN ${own.sql}`, params: own.params })
+        const plan = JSON.stringify(rows)
+        expect(plan.match(/Scanned 1 database/g)).toHaveLength(2)
+        expect(plan).not.toContain('Scanned all databases')
       }
       let rolledBack = false
       await page.route('**/sql-test', async (route) => {
@@ -231,9 +238,10 @@ for (const engine of Object.keys(images) as Engine[]) {
         await expect(entries).toContainText(['fixture.links'])
         await expect(references).toContainText('Only the current database was searched.')
         await click('Search other databases')
-        await expect(entries).toContainText(['fixture.links', 'archive.history'])
-        await expect(entries).toHaveCount(2)
-        await expect(entries.last()).toContainText('ON DELETE CASCADE')
+        await expect(entries).toContainText(['fixture.links', 'archive.history', 'Fixture.copies'])
+        await expect(entries).toHaveCount(3)
+        await expect(entries.nth(1)).toContainText('ON DELETE CASCADE')
+        await expect(entries.last()).toContainText('FOREIGN KEY (`g`, `i`)')
         await expect(references).not.toContainText('current database')
       }
       if (engine === 'postgresql') {
