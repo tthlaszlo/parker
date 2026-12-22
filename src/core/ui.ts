@@ -65,12 +65,15 @@ export function explorer(
   names: string[],
   active: string,
   open: (name: string) => void,
+  // Navigation shown above the names, unaffected by the search.
+  pinned: HTMLElement[] = [],
 ) {
   const search = input(placeholder),
     list = el('div', '', 'list')
   function render() {
     const term = search.value.toLocaleLowerCase(ctx.i18n.locale)
     list.replaceChildren(
+      ...pinned,
       ...names
         .filter((n) => n.toLocaleLowerCase(ctx.i18n.locale).includes(term))
         .map((n) => button(n, () => open(n), n === active ? 'active' : '')),

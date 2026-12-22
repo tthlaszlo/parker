@@ -42,6 +42,15 @@ for (const state of ['tables', 'read-only', 'narrow-dark', 'keys']) {
     const studio = page.locator('parker-studio')
     if (state === 'keys') {
       await expect(studio.getByText('forest')).toBeVisible()
+      // Every sample key sits in a prefix folder.
+      const heading = studio.locator('aside strong')
+      const items = studio.locator('aside .list button')
+      await expect(heading).toHaveText('Keys · 3')
+      await studio.getByPlaceholder('Search keys').fill('nothing')
+      await expect(items).toHaveText(['▸ session:', '▸ app:'])
+      await studio.getByRole('button', { name: 'Open prefix app:', exact: true }).click()
+      await expect(heading).toHaveText('Keys · 2')
+      await expect(items).toHaveText(['All keys', 'app:theme', 'app:version'])
       return
     }
     await expect(studio.getByText('Field Notes 1', { exact: true })).toBeVisible()

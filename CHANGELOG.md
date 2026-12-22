@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Counted keys inside prefix folders in the key sidebar heading, and kept folders and **All keys** visible while searching.
 - Reported updates and deletes that match no row, and key edits after expiry, instead of treating them as saved. The record form and string editor keep the draft. Hosts must return the matched row count or omit `rowCount`.
 - Prepared a browser-only npm tarball with TypeScript declarations, optional React 19 JSX types and bundled third-party licenses. Optional tools load on demand without extra package installs.
 - Streamed CSV and JSON exports in batches with progress and cancellation. Limited XLSX worksheets to 8 MiB of uncompressed XML.
