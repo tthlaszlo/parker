@@ -19,12 +19,7 @@ import { dropForm } from './drop-form'
 import css from './schema.css?inline'
 
 export type SchemaAction =
-  | 'dropTable'
-  | 'truncateTable'
-  | 'createTable'
-  | 'alterTable'
-  | 'createView'
-  | 'alterView'
+  'dropTable' | 'truncateTable' | 'createTable' | 'alterTable' | 'createView' | 'alterView'
 type Messages = ReturnType<typeof labels<typeof schemaLabels>>
 type Generator = ReturnType<typeof schemaDialect>
 type Catalog = {
