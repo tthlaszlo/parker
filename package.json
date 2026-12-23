@@ -1,6 +1,6 @@
 {
   "name": "@tthlaszlo/db-studio",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "license": "MIT",
   "description": "A lightweight, embeddable database studio for web applications.",
