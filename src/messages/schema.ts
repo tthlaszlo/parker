@@ -111,6 +111,10 @@ export const schemaLabels = {
   columnUnreadable: 'Cannot read the column definition.',
   inexactDefinition:
     'Parker cannot restate this definition exactly, so it cannot be changed here. Use SQL instead.',
+  maskedDefinition:
+    'The server may print characters of this definition as "?", so Parker cannot restate it. Only the default may be changed here; use SQL for other changes.',
+  implicitDefault:
+    'With explicit_defaults_for_timestamp off, the server would give this NOT NULL timestamp a default and ON UPDATE of its own, so this change cannot be made here.',
   zeroDefault:
     'MariaDB would give this NOT NULL column with ON UPDATE a zero date as default, so this change cannot be made here.',
   childDefault:

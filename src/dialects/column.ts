@@ -18,6 +18,8 @@ type Definition = {
   collated: boolean
   // Set when some part cannot be restated.
   inexact: boolean
+  // Set when the server may have printed characters of a restated part as "?".
+  masked: boolean
 }
 export type ColumnState = {
   name: string
@@ -103,6 +105,7 @@ export function parseColumn(source: string) {
     rest: [],
     collated: false,
     inexact: !list.length,
+    masked: false,
   }
   let generated = false
   let i = 1
@@ -335,7 +338,15 @@ export function columnDialect(config: Config) {
     )
       definition.inexact = true
     if (charset && !(/^\w+$/.test(charset) && /^\w+$/.test(collation))) definition.inexact = true
+    // SHOW CREATE TABLE prints 4-byte characters as "?". The type and a literal default of a column
+    // whose character set has none are exact; expressions can hold them in any column.
+    const narrow = charset && !/^(utf8mb4|utf16|utf16le|utf32|gb18030)$/.test(charset)
     const fallback = definition.fallback
+    definition.masked = [
+      narrow ? '' : definition.type,
+      narrow && fallback.startsWith("'") ? '' : fallback,
+      ...definition.rest.filter((part) => /^CHECK /i.test(part)),
+    ].some((part) => part.includes('?'))
     return {
       name,
       type: definition.type,
@@ -397,7 +408,7 @@ export function columnDialect(config: Config) {
     }
     // Choosing to set a value makes an empty one an empty string.
     const empty = !text && (kind === 'VARCHAR(255)' || (pg && kind === 'TEXT'))
-    const result = empty ? "''" : literal({ type: kind, defaultValue: text }, size)
+    const result = empty ? "''" : literal({ type: kind, defaultValue: text }, size, type)
     if (!result) throw Error(format(l.invalidDefault, { type }))
     return result
   }
@@ -444,7 +455,7 @@ export function columnDialect(config: Config) {
     // Such a server gives a NOT NULL timestamp without a default one of its own, with ON UPDATE.
     const lacking = !set && (drop || state.fallback === null)
     if (state.implicitDefaults && !change.nullable && lacking && /^timestamp/i.test(type))
-      throw Error(l.inexactDefinition)
+      throw Error(l.implicitDefault)
     const whole =
       retype ||
       renull ||
@@ -460,6 +471,7 @@ export function columnDialect(config: Config) {
       return `${prefix} ALTER COLUMN ${column} ${next || 'DROP DEFAULT'}`
     }
     // MODIFY replaces the whole definition, so everything that stays is restated.
+    if (d.masked) throw Error(l.maskedDefinition)
     const text = !retype || /^(VARCHAR|TEXT)/.test(retype)
     let next = set ? fallback : drop ? 'NULL' : d.fallback
     if (!change.nullable && next.toUpperCase() === 'NULL') next = ''

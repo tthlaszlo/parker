@@ -57,6 +57,8 @@ export function schemaDialect(config: Config) {
   function literal(
     { type, defaultValue: value }: Pick<Column, 'type' | 'defaultValue'>,
     size?: number[],
+    // The type to report, where the column's own differs from the one it is validated as.
+    name: string = type,
   ) {
     if (!value) return ''
     switch (type) {
@@ -98,7 +100,7 @@ export function schemaDialect(config: Config) {
         if (/[\\\p{Cc}\p{Cs}]/u.test(value)) throw Error(l.defaultCharacters)
         return `'${value.replaceAll("'", "''")}'`
     }
-    throw Error(format(l.invalidDefault, { type }))
+    throw Error(format(l.invalidDefault, { type: name }))
   }
 
   function requireSupported() {

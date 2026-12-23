@@ -549,7 +549,7 @@ for (const engine of ['mysql', 'mariadb'] as const) {
           "name VARCHAR(80) CHARACTER SET latin1 COLLATE latin1_bin NOT NULL DEFAULT 'O''Brien' COMMENT 'It''s a \\\\ name, (NOT NULL) DEFAULT 1'",
           'note VARCHAR(40)',
           'code VARCHAR(20) NOT NULL',
-          "city VARCHAR(20) COLLATE utf8mb4_bin DEFAULT 'Győr 😀'",
+          "city VARCHAR(20) COLLATE utf8mb4_bin DEFAULT 'Győr'",
           'stamp TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)',
           'seen TIMESTAMP NULL DEFAULT NULL',
           'secret INT INVISIBLE DEFAULT 5',
@@ -569,6 +569,15 @@ for (const engine of ['mysql', 'mariadb'] as const) {
       // MariaDB 10.6 has it off, which refuses NOT NULL timestamps without a default.
       await query({ sql: 'SET SESSION explicit_defaults_for_timestamp=1' })
       const original = await definition()
+      // SHOW CREATE TABLE is not byte-exact, so the stored default is what counts.
+      const city = async () => {
+        await query({ sql: "INSERT INTO target (code) VALUES ('probe')" })
+        const [row] = await read({ sql: "SELECT HEX(city) FROM target WHERE code='probe'" })
+        await query({ sql: "DELETE FROM target WHERE code='probe'" })
+        return String((row as unknown[])[0])
+      }
+      const hex = (text: string) => Buffer.from(text).toString('hex').toUpperCase()
+      expect(await city()).toBe(hex('Győr'))
       const names = (
         await read({
           sql: "SELECT column_name FROM information_schema.columns WHERE table_schema='fixture' AND table_name='target' ORDER BY ordinal_position",
@@ -594,8 +603,9 @@ for (const engine of ['mysql', 'mariadb'] as const) {
         expect(after.definition?.rest, name).toEqual(before.definition?.rest)
         expect(after.definition?.compressed, name).toBe(before.definition?.compressed)
       }
-      const implicit = (text: string) => text.replaceAll(' DEFAULT NULL', '')
+      const implicit = (text: string) => text.replace(/ DEFAULT NULL| AUTO_INCREMENT=\d+/g, '')
       expect(implicit(await definition())).toBe(implicit(original))
+      expect(await city()).toBe(hex('Győr'))
 
       // A type change keeps everything that still applies to the new type.
       const change = async (name: string, next: Partial<Parameters<typeof db.alter>[2]>) => {
@@ -640,6 +650,74 @@ for (const engine of ['mysql', 'mariadb'] as const) {
       expect(own.owners.map((owner) => owner.name)).toEqual(['by_name'])
       await query({ sql: db.drop(t, own) })
       expect(await definition()).not.toContain('by_name')
+    })
+  })
+}
+
+for (const engine of ['mysql', 'mariadb'] as const) {
+  test(`${engine} leaves 4-byte characters that it cannot print alone`, async () => {
+    test.setTimeout(180000)
+    await database(engine, async (query) => {
+      const db = columnDialect({ dialect: engine })
+      const t = { schema: 'fixture', name: 'emoji' }
+      const read = async (statement: Statement) => (await query(statement)).rows as unknown[][]
+      await query({
+        sql: `CREATE TABLE emoji (${[
+          'id INT AUTO_INCREMENT PRIMARY KEY',
+          "face VARCHAR(16) DEFAULT '👍'",
+          "mood ENUM('👍','ok') DEFAULT 'ok'",
+          "greeting VARCHAR(16) CHARACTER SET latin1 DEFAULT (concat('a', 'b'))",
+          "expression VARCHAR(16) DEFAULT (concat('👍','a'))",
+          "size INT DEFAULT (length('👍'))",
+          "checked VARCHAR(16) CHECK (checked <> '👍')",
+        ].join(', ')}) DEFAULT CHARACTER SET utf8mb4`,
+      })
+      const stored = async (name: string, value = 'DEFAULT') => {
+        await query({ sql: `INSERT INTO emoji (${name}) VALUES (${value})` })
+        const [row] = await read({ sql: `SELECT HEX(${name}) FROM emoji ORDER BY id DESC LIMIT 1` })
+        await query({ sql: 'DELETE FROM emoji' })
+        return String((row as unknown[])[0])
+      }
+      const hex = (text: string) => Buffer.from(text).toString('hex').toUpperCase()
+      const keep = { type: '', default: 'keep' as const, value: '' }
+      const before = [await stored('face'), await stored('expression'), await stored('size')]
+      expect(before[0]).toBe(hex('👍'))
+
+      // What the server prints as "?" differs: MariaDB does it to literal defaults, MySQL to
+      // expressions, and both to enum labels. MODIFY would store the "?".
+      const masked = engine === 'mariadb' ? ['face', 'mood'] : ['mood', 'expression', 'size']
+      for (const name of masked) {
+        const state = await db.read(t, name, read)
+        expect(state.definition?.masked, name).toBe(true)
+        expect(() => db.alter(t, state, { ...keep, nullable: false }), name).toThrow('as "?"')
+      }
+      expect([await stored('face'), await stored('expression'), await stored('size')]).toEqual(
+        before,
+      )
+      expect(await stored('mood', "'👍'")).toBe(hex('👍'))
+
+      // A change of the default alone leaves the type as it is.
+      const narrow = { ...keep, nullable: true }
+      const mood = await db.read(t, 'mood', read)
+      await query({ sql: db.alter(t, mood, { ...narrow, default: 'drop' }) })
+      expect(await stored('mood', "'👍'")).toBe(hex('👍'))
+      const face = await db.read(t, 'face', read)
+      await query({ sql: db.alter(t, face, { ...narrow, default: 'set', value: '🎉' }) })
+      expect(await stored('face')).toBe(hex('🎉'))
+
+      // Whatever else is restated keeps what it stores, or is refused.
+      const rest = { greeting: hex('ab'), face: hex('🎉'), expression: before[1], size: before[2] }
+      for (const [name, value] of Object.entries(rest)) {
+        const state = await db.read(t, name, read)
+        if (state.definition?.masked) continue
+        await query({ sql: db.alter(t, state, { ...keep, nullable: false }) })
+        expect(await stored(name), name).toBe(value)
+      }
+      const checked = await db.read(t, 'checked', read)
+      if (checked.definition?.masked)
+        expect(() => db.alter(t, checked, { ...keep, nullable: false })).toThrow('as "?"')
+      else await query({ sql: db.alter(t, checked, { ...keep, nullable: false }) })
+      await expect(query({ sql: "INSERT INTO emoji (checked) VALUES ('👍')" })).rejects.toThrow()
     })
   })
 }
@@ -793,7 +871,10 @@ for (const engine of ['mysql', 'mariadb'] as const) {
         "ALTER TABLE target MODIFY fixed TIMESTAMP NOT NULL DEFAULT '2000-01-01 00:00:00'",
         'SET SESSION explicit_defaults_for_timestamp=0',
       )
-      await refuses('fixed', drop)
+      const state = await db.read(t, 'fixed', read)
+      expect(() =>
+        db.alter(t, state, { ...keep, nullable: state.nullable, default: 'drop' }),
+      ).toThrow('explicit_defaults_for_timestamp')
       await change('fixed', set('CURRENT_TIMESTAMP'))
       expect(await line('fixed')).not.toMatch(/ON UPDATE/i)
       await change('kept', drop)

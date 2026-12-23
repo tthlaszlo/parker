@@ -104,6 +104,7 @@ export function columnForm(
     else if (column.identity) details.append(note(l.identityColumn))
     else if (column.primary) details.append(note(l.primaryColumn))
     if (column.definition?.inexact) details.append(note(l.inexactDefinition))
+    else if (column.definition?.masked) details.append(note(l.maskedDefinition))
     generate = (target) => {
       const sql = db.alter(target, column, {
         type: type.value,

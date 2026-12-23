@@ -1064,7 +1064,7 @@ describe('column changes', () => {
       pg.alter(t, state({ type }), { ...keep, default: 'set', value })
     expect(set('numeric(30,4)', '12345678901234.1234')).toContain('12345678901234.1234')
     expect(set('numeric', '-1.000001')).toContain('-1.000001')
-    expect(() => set('numeric(4,2)', '100')).toThrow(/Invalid default/)
+    expect(() => set('numeric(4,2)', '100')).toThrow('Invalid default for numeric(4,2).')
     expect(() => set('integer', '1; DROP TABLE items')).toThrow(/Invalid default/)
     expect(() => set('boolean', '')).toThrow(/Invalid default/)
     expect(() => set('text', 'a\\b')).toThrow(/backslashes/)
@@ -1186,8 +1186,44 @@ describe('column changes', () => {
     ])
     expect(() =>
       old.db.alter(t, old.state, { ...keep, nullable: false, type: 'TIMESTAMP' }),
-    ).toThrow(/restate/)
+    ).toThrow(/explicit_defaults_for_timestamp/)
     await expect(mysqlColumn('mysql', '"code" int')).rejects.toThrow(/Cannot read/)
+  })
+
+  it.each([
+    ['utf8mb4', "`code` varchar(8) DEFAULT '?'"],
+    ['utf16', "`code` varchar(8) DEFAULT '?'"],
+    ['utf16le', "`code` varchar(8) DEFAULT '?'"],
+    ['utf32', "`code` varchar(8) DEFAULT '?'"],
+    ['gb18030', "`code` varchar(8) DEFAULT '?'"],
+    ['utf8mb4', "`code` enum('?','ok') DEFAULT 'ok'"],
+    ['utf8mb4', "`code` varchar(8) DEFAULT 'a' CHECK (`code` <> '?')"],
+    ['latin1', "`code` varchar(8) DEFAULT concat('?','a')"],
+    ['latin1', "`code` varchar(8) DEFAULT 'a' CHECK (`code` <> '?')"],
+    [null, "`code` int(11) DEFAULT (length('?'))"],
+    [null, "`code` json DEFAULT (json_array(_utf8mb4'?'))"],
+  ])('only changes the default where %s may hide characters: %s', async (charset, column) => {
+    const collation = charset && `${charset}_bin`
+    const settings = [charset, collation, collation, '', 1, 'utf8mb4']
+    const { db, state } = await mysqlColumn('mariadb', column, settings)
+    for (const change of [
+      { ...keep, nullable: false },
+      { ...keep, type: 'TEXT' },
+    ])
+      expect(() => db.alter(t, state, change)).toThrow(/as "\?"/)
+    expect(db.alter(t, state, { ...keep, default: 'drop' })).toContain('ALTER COLUMN `code` ')
+  })
+
+  it('restates a "?" that cannot stand for another character', async () => {
+    for (const [charset, column] of [
+      ['latin1', "`code` varchar(8) DEFAULT '?'"],
+      ['utf8mb3', "`code` enum('?','ok') DEFAULT '?'"],
+      ['utf8mb4', "`code` varchar(8) DEFAULT 'a' COMMENT 'why?'"],
+    ]) {
+      const settings = [charset, `${charset}_bin`, `${charset}_bin`, '', 1, 'utf8mb4']
+      const { db, state } = await mysqlColumn('mariadb', column, settings)
+      expect(db.alter(t, state, { ...keep, nullable: false })).toContain('MODIFY COLUMN')
+    }
   })
 
   it('refuses what PostgreSQL would lose without naming it', () => {
@@ -1279,7 +1315,7 @@ describe('column changes', () => {
       const column = "`code` timestamp NOT NULL DEFAULT '2000-01-01 00:00:00'"
       const { db, state } = await mysqlColumn(dialect, column, settings)
       expect(() => db.alter(t, state, { ...keep, nullable: false, default: 'drop' })).toThrow(
-        /restate/,
+        /explicit_defaults_for_timestamp/,
       )
     }
   })
