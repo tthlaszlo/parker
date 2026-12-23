@@ -2,7 +2,7 @@ import type { dialect, Table } from '../dialects/sql'
 import type { Preload } from '../features/preload'
 import { normalize, transport } from '../transport'
 import type { CatalogSnapshot, Statement } from '../types'
-import { plainColumns, recentLimit, type snapshotStore, takeSnapshot } from './snapshot'
+import { plainColumns, type snapshotStore, takeSnapshot } from './snapshot'
 import type { Context } from './ui'
 /** What one element keeps in memory for one connection, also while another view is shown. */
 export class Session extends Map<string, string> {
@@ -194,8 +194,8 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
   const listeners: ((grown: boolean) => void)[] = []
   // Shown from the host's store, until the whole list confirms it.
   let unconfirmed = false
-  // Tables whose columns came from the store and have not been read since.
-  const unread = new Set<Relation>()
+  // Columns that came from the store. A view that shows them checks them before it writes.
+  const stored = new WeakSet<unknown[][]>()
   // Stored tables that no list holds, for a store that left a long list out.
   let aside: Relation[] = []
   // Opened tables, the latest first, whose columns the store keeps.
@@ -225,9 +225,11 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
     base: kind === 'BASE TABLE',
     view: kind === 'VIEW',
   })
+  /** Every table that is listed or may be shown. */
+  const index = () =>
+    new Map([...aside, ...(pinned ? [pinned] : []), ...tables].map((t) => [identity(t), t]))
   function merge(rows: unknown[][]) {
-    const extra = pinned ? [...aside, pinned] : aside
-    const known = new Map([...extra, ...tables].map((t) => [identity(t), t]))
+    const known = index()
     const listed = new Set<Relation>()
     for (const row of rows) {
       const next = relation(row)
@@ -304,14 +306,14 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
     const listed = new Set(tables)
     for (const table of columns.keys()) if (!listed.has(table)) columns.delete(table)
   }
-  /** Stores a complete list and the columns read in this session, once changes pause. */
+  /** Stores a complete list and the columns of recently opened tables, once changes pause. */
   function save() {
     if (!state.store) return
     clearTimeout(saving)
     saving = setTimeout(() => {
       // A forgotten list may belong to a changed schema or another connection.
       if (status !== 'complete' || state.listing !== listing || state.changing) return
-      state.store?.save(takeSnapshot(tables, recent, columns, unread))
+      state.store?.save(takeSnapshot(tables, recent, columns))
     }, 500)
   }
   /** Shows the stored catalog at once, unless the real one has arrived first. */
@@ -319,7 +321,7 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
     if (signal.aborted || tables.length || status !== 'loading') return
     unconfirmed = true
     merge(snapshot.tables)
-    const known = new Map(tables.map((t) => [identity(t), t]))
+    const known = index()
     const find = (schema: string, name: string) => {
       const id = identity({ schema, name })
       let table = known.get(id)
@@ -335,7 +337,7 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
     const open = last && find(last[0], last[1])
     if (last && open) {
       if (!tables.length) Object.assign(open, relation(last))
-      pinned = tables.length ? undefined : open
+      pinned ??= open
       recent = [open]
       if (!state.has('table')) {
         state.set('table', config.dialect === 'postgresql' ? db.table(open) : open.name)
@@ -346,10 +348,10 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
       const table = find(schema, name)
       if (!table) continue
       columns.set(table, rows)
-      unread.add(table)
+      stored.add(rows)
       if (!recent.includes(table)) recent.push(table)
     }
-    if (tables.length || pinned) firstPage()
+    if (tables.length || open) firstPage()
     else unconfirmed = false
   }
   // The request for the list goes out first, so a slow store delays nothing.
@@ -411,6 +413,10 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
         /** The normal read, or an answer already on its way if that arrives first. */
         race: (table: Relation, read: Promise<unknown[][]>) =>
           preload ? preload.race(table, read) : read,
+        /** Whether the list on screen comes from the store. */
+        get unconfirmed() {
+          return unconfirmed
+        },
         /** Whether nothing was listed before this view. */
         fresh: !reused,
         get status() {
@@ -424,26 +430,35 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
         /** Starts a failed list again. */
         whole: every,
         /**
-         * Reads stored columns of a table that is opening, and says whether it may be written
-         * to. `outdated` is told when what is shown has to be read again, or replaced.
+         * Checks what a view took from the store, and says whether the table may be written to.
+         * `outdated` gets the real columns when `shown` differs from them, and none when the
+         * table is gone or of another kind.
          */
         verify(
           table: Relation,
+          shown: unknown[][],
           read: () => Promise<unknown[][]>,
-          outdated: (replace: boolean) => void,
+          outdated: (rows: unknown[][]) => void,
         ) {
-          const { view } = table
+          const { view, base } = table
           const sure = !unconfirmed
-          const stored = columns.get(table)
+          const replaced = () =>
+            table.view !== view || table.base !== base || !tables.includes(table)
+          let listed = false
+          if (!sure)
+            listeners.push(() => {
+              if (listed || unconfirmed) return
+              listed = true
+              if (replaced()) outdated([])
+            })
           async function compare() {
-            if (!unread.has(table)) return true
+            if (!stored.has(shown)) return true
             const rows = await read()
-            const same = JSON.stringify(plainColumns(rows)) === JSON.stringify(stored)
+            const same = JSON.stringify(plainColumns(rows)) === JSON.stringify(shown)
             if (rows.length) columns.set(table, rows)
             else columns.delete(table)
-            unread.delete(table)
             save()
-            if (!same) outdated(!rows.length)
+            if (!same) outdated(rows)
             return same
           }
           let pending: Promise<boolean> | undefined
@@ -453,26 +468,19 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
               pending = undefined
               throw error
             }))
-          if (unread.has(table)) check().catch(() => {})
+          check().catch(() => {})
           return {
             /** Settles with false when stored columns explain a failed read of the rows. */
             holds: () => check().catch(() => true),
             /** Resolves with false when nothing may be written, after waiting as needed. */
-            async confirm() {
-              if (!(await check())) return false
-              if (sure) return true
-              if (!(await every())) return false
-              // A stored view may be a table by now, or the other way around.
-              if (table.view !== view) outdated(true)
-              return table.view === view && tables.includes(table)
-            },
+            confirm: async () => (await check()) && (sure || ((await every()) && !replaced())),
           }
         },
         /** The tables that may be dropped or truncated: a stored list alone does not count. */
-        async confirmed<T extends Table>(targets: T[]) {
+        async confirmed(targets: Table[]) {
           if (!unconfirmed) return targets
           if (!(await every())) return []
-          return targets.filter((t) => (tables as Table[]).includes(t))
+          return targets.filter((target) => tables.some((t) => t === target && t.base))
         },
         listen(listener: (grown: boolean) => void) {
           listeners.push(listener)
@@ -498,7 +506,7 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
         /** Records the open table, so that the next visit can read it early. */
         remember(table: Relation) {
           const { schema, name } = table
-          recent = [table, ...recent.filter((t) => t !== table)].slice(0, recentLimit)
+          recent = [table, ...recent.filter((t) => t !== table)]
           save()
           const late = !tables.slice(0, batch).some((t) => t.schema === schema && t.name === name)
           state.set('last', JSON.stringify({ schema, name, late }))
@@ -513,7 +521,6 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
           // Requests cancelled by leaving the view say nothing about the table.
           if (next.signal.aborted) return
           columns.delete(table)
-          unread.delete(table)
           save()
         },
         /** Reloads for a table without columns that an earlier view listed: it may be gone. */

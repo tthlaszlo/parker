@@ -1,4 +1,5 @@
 import type { Catalog } from '../core/catalog'
+import { patiently } from '../core/table-view'
 import { bar, button, type Context, el } from '../core/ui'
 import type { Table } from '../dialects/sql'
 import { labels } from '../messages'
@@ -14,11 +15,15 @@ export function selectionBar(
   const l = labels(ctx.config, schemaLabels)
   function review(action: 'dropTable' | 'truncateTable', targets: Table[]) {
     ctx.run(async () => {
-      targets = await catalog.confirmed(targets)
       const { editSchema } = await import('./schema')
-      // Waiting for the list may have let another dialog open.
-      if (!targets.length || ctx.signal.aborted || ctx.root.querySelector('dialog[open]')) return
-      editSchema(ctx, action, { label, targets })
+      const confirmed = catalog.confirmed(targets)
+      if (
+        await patiently(
+          ctx,
+          confirmed.then((tables) => tables.length > 0),
+        )
+      )
+        editSchema(ctx, action, { label, targets: await confirmed })
     })
   }
   const controls = bar(

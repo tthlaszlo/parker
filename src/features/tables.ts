@@ -15,6 +15,7 @@ import {
   hiddenByDefault,
   objectSections,
   type Picked,
+  patiently,
   reselect,
   schemaSummary,
   takeColumns,
@@ -169,7 +170,7 @@ export async function mount(workspace: Context) {
     let size = limit(c.pageSize)
     // Stored columns are read again, and nothing is written until they are confirmed.
     let check: ReturnType<typeof catalog.verify> | undefined
-    const allowed = async () => !check || check.confirm()
+    const allowed = () => patiently(ctx, check?.confirm() ?? true)
     const { query, all } = queries(send)
     const consoleEnabled = !flags?.readOnly && !flags?.schemaReadOnly && flags?.console !== false
     const loadColumns = (table: Table, rows?: unknown[][]) =>
@@ -182,8 +183,7 @@ export async function mount(workspace: Context) {
         const listed = !['createTable', 'dropTable', 'truncateTable'].includes(action)
         if (listed && !(await catalog.whole())) return
         const { editSchema } = await import('./schema')
-        if (!(await allowed()) || ctx.signal.aborted || ctx.root.querySelector('dialog[open]'))
-          return
+        if (!(await allowed())) return
         editSchema(
           ctx,
           action,
@@ -224,9 +224,10 @@ export async function mount(workspace: Context) {
           )
       }
     workspace.schemaSummary = async () => {
-      if (!(await allowed()) || !(await catalog.whole())) return
+      if (!(await catalog.whole())) return
+      const sure = await check?.confirm()
       return schemaSummary(tables, async (table) =>
-        table === selectedTable ? meta : await loadColumns(table),
+        sure && table === selectedTable ? meta : loadColumns(table),
       )
     }
     if (create) {
@@ -239,33 +240,25 @@ export async function mount(workspace: Context) {
       return
     }
     const t = selectedTable
+    const verify = (shown: unknown[][]) => catalog.verify(t, shown, () => read(t), outdated)
+    check = verify(meta)
     if (!fields.length) {
       if (catalog.vanished()) return
       throw Error(l.noColumns)
     }
-    const verify = () => catalog.verify(t, () => read(t), outdated)
-    check = verify()
     let picked: Picked | undefined
-    async function outdated(replace: boolean) {
+    async function outdated(rows: unknown[][]) {
+      const next = !rows.length && (await catalog.whole()) && !tables.includes(t) ? tables[0] : t
       await dialogsClosed(ctx.root, ctx.signal)
       if (ctx.signal.aborted) return
-      if (replace) {
-        const next = (await catalog.whole()) && !tables.includes(t) ? tables[0] : t
-        if (ctx.signal.aborted) return
+      if (!rows.length) {
         if (next && next !== t) choose(next)
-        return run(() => switchTable(next))
+        return workspace.run(() => switchTable(next))
       }
-      ;({ layout, hidden } = takeColumns(
-        meta,
-        fields,
-        keys,
-        columnCache.get(t) ?? [],
-        layout,
-        hidden,
-      ))
+      ;({ layout, hidden } = takeColumns(meta, fields, keys, rows, layout, hidden))
       sort = sort.filter((s) => fields.includes(s.column))
       picked = shownRows?.()
-      check = verify()
+      check = verify(rows)
       catalog.completion(t, fields)
       // Before the first rows there is nothing to show but the data.
       run(main.querySelector('.structure') ? showStructure : render)
@@ -485,8 +478,7 @@ export async function mount(workspace: Context) {
       function openRecord(index?: number, editing = false) {
         run(async () => {
           const { recordDialog } = await import('../components/add-record')
-          if (!(await allowed())) return
-          if (!main.contains(filterButton) || ctx.root.querySelector('dialog[open]')) return
+          if (!(await allowed()) || !main.contains(filterButton)) return
           const initial = new Map<string, unknown>()
           if (index !== undefined) {
             for (const [j, name] of columns.entries()) initial.set(name, data[index][j])
@@ -546,20 +538,22 @@ export async function mount(workspace: Context) {
         if (editable && [...selected].every(keyed))
           actions.append(
             button(l.delete, () =>
-              dialog(
-                ctx,
-                l.deleteRecords,
-                el('p', count('confirmDelete', selected.size)),
-                async () => {
-                  if (!(await allowed())) return
-                  const queries = [...selected].map((i) => db.write(t, 'DELETE', {}, identity(i)))
-                  await (await import('./remove')).removeRows(ctx, queries, () => {
-                    if (rows.length === queries.length) offset = Math.max(0, offset - size)
-                    return render()
-                  })
-                },
-                l.delete,
-              ),
+              run(async () => {
+                if (!(await allowed()) || !main.contains(actions)) return
+                dialog(
+                  ctx,
+                  l.deleteRecords,
+                  el('p', count('confirmDelete', selected.size)),
+                  async () => {
+                    const queries = [...selected].map((i) => db.write(t, 'DELETE', {}, identity(i)))
+                    await (await import('./remove')).removeRows(ctx, queries, () => {
+                      if (rows.length === queries.length) offset = Math.max(0, offset - size)
+                      return render()
+                    })
+                  },
+                  l.delete,
+                )
+              }),
             ),
           )
       }

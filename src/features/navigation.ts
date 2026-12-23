@@ -186,9 +186,12 @@ export function navigation(
   reveal()
   catalog.listen((grown) => {
     if (!grown) return
-    // Tables that only the stored list had cannot stay selected.
-    for (const table of selected)
-      if (!tables.includes(table as Relation) && selected.delete(table)) void updateSelection()
+    // A stored list may have held tables that are gone or views by now.
+    if (selected.size) {
+      const listed = new Set<Table>(tables.filter((t) => t.base))
+      for (const table of selected) if (!listed.has(table)) selected.delete(table)
+      void updateSelection()
+    }
     redraw(list, draw)
     if (!unlisted || !current || !tables.includes(current)) return
     unlisted = false

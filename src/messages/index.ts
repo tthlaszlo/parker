@@ -45,6 +45,8 @@ const common = {
   loadingKeys: 'Loading keys',
   listingTables: 'Loading the rest of the tables…',
   waitingTables: 'Continuing when all tables are listed…',
+  checkingTables: 'Checking the saved table list…',
+  waitingDetails: 'Continuing when the saved table details are confirmed…',
   partialTables: 'The table list is incomplete.',
   retryTables: 'Retry table list',
   catalogStoreError: 'Catalog storage unavailable.',

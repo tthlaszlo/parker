@@ -4,7 +4,7 @@ import type { Relation } from './catalog'
 
 /** A longer list is not stored. */
 const tableLimit = 20000
-export const recentLimit = 25
+const recentLimit = 25
 const rowLimit = 4096
 const textLimit = 65536
 
@@ -29,7 +29,10 @@ export function plainColumns(rows: unknown) {
   for (const row of rows) {
     // Older hosts return the first five fields only.
     if (!list(row, 9) || row.length < 5) return
-    const cells = Array.from(row, cell)
+    // Hosts and reads differ in how they return the two flags.
+    const cells = Array.from(row, (value, i) =>
+      cell(i === 4 || i === 6 ? Number(value ?? 0) : value),
+    )
     if (!text(cells[0]) || !cells[0] || cells.includes(undefined)) return
     copy.push(cells as CatalogColumn)
   }
@@ -37,8 +40,9 @@ export function plainColumns(rows: unknown) {
 }
 
 function table(value: unknown): CatalogTable {
-  if (!list(value, 3) || value.length !== 3 || !value.every(text) || !value[1]) throw Error()
-  return [...value] as CatalogTable
+  const copy = list(value, 3) ? Array.from(value) : []
+  if (copy.length !== 3 || !copy.every(text) || !copy[1]) throw Error()
+  return copy as CatalogTable
 }
 
 /** Stored data is untrusted input, so anything unexpected discards all of it. */
@@ -62,12 +66,11 @@ export function parseSnapshot(data: unknown): CatalogSnapshot | undefined {
   }
 }
 
-/** Only a complete list and columns that were read in this session may be passed. */
+/** Takes a complete list. The next visit checks all of it again, so older columns may stay. */
 export function takeSnapshot(
   tables: Relation[],
   recent: Relation[],
   columns: Map<Relation, unknown[][]>,
-  unread: Set<Relation>,
 ): CatalogSnapshot {
   const row = (t: Relation): CatalogTable => [
     t.schema,
@@ -75,13 +78,13 @@ export function takeSnapshot(
     t.view ? 'VIEW' : t.base ? 'BASE TABLE' : '',
   ]
   const listed = new Set(tables)
-  const opened = recent.filter((t) => listed.has(t))
+  const opened = recent.filter((t) => listed.has(t)).slice(0, recentLimit)
   return {
     version: 1,
     tables: tables.length > tableLimit ? [] : tables.map(row),
     last: opened[0] && row(opened[0]),
     columns: opened.flatMap((t) => {
-      const rows = !unread.has(t) && plainColumns(columns.get(t))
+      const rows = plainColumns(columns.get(t))
       return rows ? [{ schema: t.schema, name: t.name, rows }] : []
     }),
   }

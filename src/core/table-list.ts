@@ -13,7 +13,11 @@ export function listingNote({ config, run }: Context, catalog: Catalog) {
     if (status === previous) return
     previous = status
     if (status === 'complete') return note.remove()
-    const text = { loading: l.listingTables, waiting: l.waitingTables, failed: l.partialTables }
+    const text = {
+      loading: catalog.unconfirmed ? l.checkingTables : l.listingTables,
+      waiting: l.waitingTables,
+      failed: l.partialTables,
+    }
     note.replaceChildren(el('span', text[status]))
     if (status === 'failed') note.append(button(l.retryTables, () => run(catalog.retry)))
   }

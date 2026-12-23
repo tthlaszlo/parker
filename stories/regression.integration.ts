@@ -91,6 +91,19 @@ for (const state of ['listing-tables', 'listing-failed']) {
   })
 }
 
+test('studio / stored-catalog', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--stored-catalog&viewMode=story')
+  const studio = page.locator('parker-studio')
+  await expect(studio.getByText('Field Notes 1', { exact: true })).toBeVisible()
+  await expect(studio.locator('[data-table]')).toHaveCount(3)
+  await expect(studio.locator('aside .listing')).toHaveText('Checking the saved table list…')
+  const note = studio.locator('main .listing')
+  await expect(note).toHaveText('Continuing when the saved table details are confirmed…')
+  await expect(note).toHaveRole('status')
+  expect(await note.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
+  await expect(studio.locator('dialog')).toHaveCount(0)
+})
+
 test('studio / expired key keeps the string draft', async ({ page }) => {
   await page.goto('/iframe.html?id=parker-studio--expired-key&viewMode=story')
   const dialog = page.getByRole('dialog', { name: 'Edit string' })

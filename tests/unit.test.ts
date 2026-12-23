@@ -2,8 +2,9 @@ import { strFromU8, unzipSync } from 'fflate'
 import { describe, expect, it, vi } from 'vitest'
 import { arrayItems, prettyJson } from '../src/components/field-editor'
 import { cached, earlyColumns, openCatalog, Session } from '../src/core/catalog'
-import { parseSnapshot, plainColumns } from '../src/core/snapshot'
+import { parseSnapshot, plainColumns, takeSnapshot } from '../src/core/snapshot'
 import { keepsSchema } from '../src/core/sql-text'
+import { reselect } from '../src/core/table-view'
 import type { Context } from '../src/core/ui'
 import { diskProjection } from '../src/dialects/disk'
 import { arrayParameter, fieldFromColumn } from '../src/dialects/fields'
@@ -976,13 +977,35 @@ describe('stored catalog', () => {
   })
   it('keeps column metadata plain', () => {
     expect(plainColumns([['id', 'int', 'NO', undefined, 1n, 'int', false, ['a'], null]])).toEqual([
-      ['id', 'int', 'NO', null, 1, 'int', false, ['a'], null],
+      ['id', 'int', 'NO', null, 1, 'int', 0, ['a'], null],
     ])
+    // Text protocols return the flags as strings.
+    expect(plainColumns([['id', 'int', 'NO', null, '1']])).toEqual([['id', 'int', 'NO', null, 1]])
   })
   for (const value of [{}, Number.NaN, () => {}, 'x'.repeat(65537), [1]])
     it(`rejects a column value of type ${typeof value}`, () => {
       expect(plainColumns([['id', value, 'NO', null, 1]])).toBeUndefined()
     })
+  it('finds selected rows again unless several could be meant', () => {
+    const picked = { columns: ['id', 'name'], rows: [[2n, 'b']] }
+    const rows = [
+      [1n, 'b', 'x'],
+      [2n, 'b', 'y'],
+    ]
+    expect([...reselect(['id', 'name', 'more'], rows, picked)]).toEqual([1])
+    expect([...reselect(['key', 'name', 'more'], rows, picked)]).toEqual([])
+  })
+  it('never stores more tables than it accepts', () => {
+    const tables = Array.from({ length: 26 }, (_, i) => ({
+      schema: 'public',
+      name: `t${i}`,
+      view: false,
+      base: true,
+    }))
+    const snapshot = takeSnapshot(tables, tables, new Map(tables.map((t) => [t, rows])))
+    expect(snapshot.columns).toHaveLength(25)
+    expect(parseSnapshot(JSON.parse(JSON.stringify(snapshot)))).toEqual(snapshot)
+  })
   it('rejects a snapshot whose properties throw', () => {
     const hostile = {
       get version(): number {

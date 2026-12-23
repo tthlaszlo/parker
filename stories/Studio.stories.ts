@@ -213,6 +213,49 @@ export const ListingFailed: Story = {
   },
 }
 
+export const StoredCatalog: Story = {
+  ...ListingTables,
+  render(args, context) {
+    const studio = ListingTables.render?.(args, context) as HTMLElementTagNameMap['parker-studio']
+    const config = studio.config
+    const query = config?.queryFn
+    if (!config || !query) throw Error('Missing fixture')
+    studio.config = {
+      ...config,
+      databaseId: 'stored',
+      catalogStore: {
+        load: () => ({
+          version: 1,
+          tables: ['archive', 'projects', 'teams'].map((name) => ['public', name, 'BASE TABLE']),
+          last: ['public', 'projects', 'BASE TABLE'],
+          columns: [
+            {
+              schema: 'public',
+              name: 'projects',
+              rows: [
+                ['id', 'integer', 'NO', null, 1],
+                ['name', 'text', 'NO', null, 0],
+              ],
+            },
+          ],
+        }),
+        save() {},
+      },
+      // Nothing confirms the stored list and columns.
+      queryFn: async (sql, params, options) =>
+        sql.includes('information_schema.') ? new Promise(() => {}) : query(sql, params, options),
+    }
+    return studio
+  },
+  async play({ canvasElement }) {
+    const root = canvasElement.querySelector('parker-studio')?.shadowRoot
+    await waitFor(() => {
+      if (!root?.querySelector('[role=gridcell]')) throw Error('Waiting for rows')
+    })
+    root?.querySelector<HTMLButtonElement>('.insert')?.click()
+  },
+}
+
 export const ForeignKey: Story = {
   args: { extended: true, readOnly: true },
   async play({ canvasElement }) {

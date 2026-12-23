@@ -323,7 +323,7 @@ Parker loads once on opening the console per session and saves a full snapshot o
 
 Without a store, every new studio reads the table list and the columns again before it shows them. With `catalogStore`, the sidebar of an SQL workspace appears at once and the last table needs one request for its rows. It is off by default, needs a unique nonempty `databaseId` per connection (without one the store is ignored), and Parker itself never writes to `localStorage` or IndexedDB.
 
-**Table and column names can be confidential.** The snapshot holds them, along with column types, defaults, enum values and foreign keys. It never holds rows, filters or queries. Scope the storage to the signed-in user, keep it off shared devices or clear it on sign-out.
+**Table and column names can be confidential.** The snapshot holds them, along with column types, defaults, enum values and foreign keys. It never holds rows, filters or queries. Defaults and enum values are text from the schema and may be sensitive themselves. A host may blank them before storing (`null` at indexes 3 and 7 of a row, and at 5 the native type, which lists MySQL enum values). Such a table is then read once more on the next visit, because its stored columns differ. Scope the storage to the signed-in user, keep it off shared devices or clear it on sign-out.
 
 ```ts
 import type { CatalogScope, Config } from '@tthlaszlo/db-studio'
@@ -343,7 +343,7 @@ function catalogStore(userId: string): Config['catalogStore'] {
   }
 }
 
-// On sign-out, after removing the studio.
+// On sign-out, after setting `studio.config = undefined`, which also stops later saves.
 function forgetCatalogs(userId: string) {
   const prefix = `parker-catalog:${encodeURIComponent(userId)}:`
   for (const name of Object.keys(localStorage))
@@ -351,7 +351,7 @@ function forgetCatalogs(userId: string) {
 }
 ```
 
-`load` may return the snapshot or a promise for it, for example from IndexedDB. The catalog is requested without waiting for it, so a snapshot that arrives after the first catalog page is ignored, as is one with an unknown shape, version or size. Keep the store object stable: assigning a `config` with another one starts a new session.
+`load` may return the snapshot or a promise for it, for example from IndexedDB. The catalog is requested without waiting for it, so a snapshot that arrives after the first catalog page is ignored, as is one with an unknown shape, version or size. Apply asynchronous saves in the order they were made. Keep the store object stable: assigning a `config` with another one starts a new session.
 
 The snapshot is JSON data:
 
@@ -362,9 +362,9 @@ The snapshot is JSON data:
 
 Expect about 40 bytes per table and 100 bytes per stored column: below 1 MB for 20,000 tables, plus some 60 kB for 25 tables of 25 columns. `localStorage` usually holds about 5 MB per origin.
 
-What is shown from the store is treated as unverified. The whole list and the columns of the open table are read as on any start. Removed tables disappear, new ones appear, and columns that differ replace the shown ones once no dialog is open, keeping the selected rows, sorting and filters. Until then, adding, editing, deleting, importing and schema actions wait, and dropping or truncating tables also waits for the whole list. Columns of other stored tables are read again when they are opened.
+What is shown from the store is treated as unverified. The whole list and the columns of the open table are read as on any start. Removed tables disappear, new ones appear, and columns that differ replace the shown ones once no dialog is open, keeping sorting, filters and the selected rows that can still be told apart. A table that has become a view, or that the list no longer has, is opened again or left. Adding, editing, deleting, importing and schema actions need both the real columns and the whole list. One that has to wait says so, and is given up when the user clicks or types elsewhere. If either read fails, the next such action repeats it and nothing is written until it succeeds. Columns of other stored tables are read again when they are opened.
 
-Parker saves a full snapshot shortly after the list is complete and when opened tables change. It holds only a complete list and columns read in this session, and the last save wins. Before a statement that may change the schema, from the console, the schema editor or CSV table creation, the store gets an empty snapshot. **Refresh schema** and `refresh()` do not use the stored one. `reset()` and **Reset studio state** discard what Parker holds in memory but do not erase the store: the next load reads it again, as with snippets. Errors thrown or rejected by either callback are reported once through `onError` and never stop the studio.
+Parker saves a full snapshot shortly after the list is complete and when opened tables change. It holds only a complete list. Columns stored earlier are kept while their table is listed and among the 25 opened last, although they are only checked when the table opens. The last save wins, also between two elements with the same scope. Before a statement that may change the schema, from the console, the schema editor or CSV table creation, the store gets an empty snapshot. **Refresh schema** and `refresh()` do not use the stored one. `reset()` and **Reset studio state** discard what Parker holds in memory but do not erase the store: the next load reads it again, as with snippets. Errors thrown or rejected by either callback are reported once through `onError` and never stop the studio.
 
 ### Multiple console results
 

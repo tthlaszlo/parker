@@ -10,6 +10,14 @@ type Options = {
   hold?: string[]
   tables?: string[]
   columns?: Record<string, string[]>
+  /** Listed as views. */
+  views?: string[]
+  /** Readable, but missing from the list. */
+  unlisted?: string[]
+  /** Requests that fail. */
+  broken?: string[]
+  /** Rows per table, which differ in every column but the name. */
+  count?: number
 }
 type Host = {
   log: string[]
@@ -19,6 +27,8 @@ type Host = {
   hold: string[]
   tables: string[]
   columns: Record<string, string[]>
+  views: string[]
+  broken: string[]
   loads: string[]
   saves: { scope: string; snapshot: CatalogSnapshot }[]
   /** Settles the slow store's load. */
@@ -35,6 +45,10 @@ async function connect(page: Page, options: Options = {}) {
       hold = [],
       tables = ['alpha', 'beta', 'gamma'],
       columns = {},
+      views = [],
+      unlisted = [],
+      broken = [],
+      count = 1,
     } = options
     const host: Host = {
       log: [],
@@ -44,6 +58,8 @@ async function connect(page: Page, options: Options = {}) {
       hold,
       tables,
       columns,
+      views,
+      broken,
       loads: [],
       saves: [],
     }
@@ -66,10 +82,15 @@ async function connect(page: Page, options: Options = {}) {
       }
       if (sql.includes('information_schema.columns')) {
         const table = String(params[1])
-        return [`columns ${table}`, host.tables.includes(table) ? names(table).map(column) : []]
+        const known = host.tables.includes(table) || unlisted.includes(table)
+        return [`columns ${table}`, known ? names(table).map(column) : []]
       }
       if (sql.includes('information_schema.tables')) {
-        const row = (name: string) => ['main', name, 'BASE TABLE']
+        const row = (name: string) => [
+          'main',
+          name,
+          host.views.includes(name) ? 'VIEW' : 'BASE TABLE',
+        ]
         if (sql.includes('AND table_name=?'))
           return ['lookup', host.tables.filter((name) => name === params[1]).map(row)]
         const [, size, offset] = /LIMIT (\d+) OFFSET (\d+)/.exec(sql) ?? []
@@ -83,8 +104,12 @@ async function connect(page: Page, options: Options = {}) {
       }
       const selected = Array.from(sql.split(' FROM ')[0].matchAll(/`(\w+)`/g), (match) => match[1])
       const missing = selected.find((name) => !names(table).includes(name))
-      if (missing || !host.tables.includes(table)) throw Error(`Unknown column ${missing}`)
-      return [`rows ${table}`, [selected.map((name) => `${table}.${name}`)]]
+      if (missing || !(host.tables.includes(table) || unlisted.includes(table)))
+        throw Error(`Unknown column ${missing}`)
+      const value = (name: string, i: number) =>
+        `${table}.${name}` + (i && name !== 'name' ? ` ${i + 1}` : '')
+      const rows = Array.from({ length: count }, (_, i) => selected.map((name) => value(name, i)))
+      return [`rows ${table}`, rows]
     }
     function describe(sql: string, params: unknown[]) {
       if (!sql.startsWith('SELECT')) return 'write'
@@ -131,6 +156,7 @@ async function connect(page: Page, options: Options = {}) {
             })
             if (fail) throw Error(`Fixture failed: ${name}`)
           }
+          if (host.broken.includes(name)) throw Error(`Fixture failed: ${name}`)
           return answer(sql, params)[1]
         },
       },
@@ -177,7 +203,7 @@ test('shows the stored catalog at once and needs one round trip for rows', async
   await expect(cell(page, 'beta.name')).toBeVisible()
   await expect(table(page, 'gamma')).toBeVisible()
   await expect(table(page, 'beta')).toHaveClass(/active/)
-  await expect(page.locator('.listing')).toHaveText('Loading the rest of the tables…')
+  await expect(page.locator('.listing')).toHaveText('Checking the saved table list…')
   // The list and the columns are still read, alongside the rows.
   expect(await read(page, 'log')).toEqual(['catalog 0', 'columns beta', 'rows beta'])
   // Nothing is stored until both have confirmed it.
@@ -508,4 +534,158 @@ test('bypasses the store on refresh and reads it again after reset', async ({ pa
     .getByRole('button', { name: 'Reset studio state' })
     .click()
   await expect.poll(() => read(page, 'loads')).toHaveLength(3)
+})
+
+test('never writes with stored columns after both reads have failed', async ({ page }) => {
+  await connect(page, {
+    stored: snapshot(),
+    columns: { beta: ['id', 'name', 'added'] },
+    broken: ['columns beta'],
+  })
+  await expect(cell(page, 'beta.name')).toBeVisible()
+  await update(page, { broken: ['columns beta', 'rows beta'] })
+  await page.getByRole('button', { name: 'Refresh data' }).click()
+  await expect(page.getByRole('alert')).toContainText('Fixture failed: rows beta')
+  await update(page, { broken: ['columns beta'] })
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect(cell(page, 'beta.name')).toBeVisible()
+  await page.getByRole('button', { name: 'Add record' }).click()
+  await expect(page.getByRole('alert')).toContainText('Fixture failed: columns beta')
+  await expect(page.locator('dialog')).toHaveCount(0)
+  await update(page, { broken: [] })
+  await page.getByRole('button', { name: 'Add record' }).click()
+  await expect(cell(page, 'beta.added')).toBeVisible()
+  await expect(page.locator('dialog')).toHaveCount(0)
+})
+
+test('asks before deleting only once the key is confirmed', async ({ page }) => {
+  await connect(page, { stored: snapshot(), count: 2, hold: ['columns beta'] })
+  await page.getByLabel('Select row 1', { exact: true }).check()
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+  await settle(page)
+  await expect(page.locator('dialog')).toHaveCount(0)
+  await release(page, 'columns beta')
+  await page.locator('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect
+    .poll(() => read(page, 'writes'))
+    .toEqual(['DELETE FROM `main`.`beta` WHERE `id` = ?'])
+})
+
+test('deletes by the real key when the stored one is wrong', async ({ page }) => {
+  const wrong = [
+    ['id', 'int', 'NO', null, 0],
+    ['name', 'int', 'NO', null, 1],
+  ]
+  await connect(page, {
+    stored: snapshot(undefined, 'beta', { beta: wrong }),
+    count: 2,
+    hold: ['columns beta'],
+  })
+  await page.getByLabel('Select row 2', { exact: true }).check()
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+  await release(page, 'columns beta')
+  await expect.poll(async () => (await read(page, 'log')).slice(-1)).toEqual(['rows beta'])
+  await expect(page.getByLabel('Select row 2', { exact: true })).toBeChecked()
+  await expect(page.locator('dialog')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+  await page.locator('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect
+    .poll(() => read(page, 'writes'))
+    .toEqual(['DELETE FROM `main`.`beta` WHERE `id` = ?'])
+})
+
+test('drops a selection that the real columns make ambiguous', async ({ page }) => {
+  await connect(page, {
+    stored: snapshot(undefined, 'beta', { beta: [['name', 'int', 'NO', null, 0]] }),
+    count: 2,
+    hold: ['columns beta'],
+  })
+  await page.getByLabel('Select row 2', { exact: true }).check()
+  await release(page, 'columns beta')
+  await expect(cell(page, 'beta.id 2')).toBeVisible()
+  await expect(page.locator('[role=gridcell] input:checked, .viewport input:checked')).toHaveCount(
+    0,
+  )
+})
+
+test('says that an action waits and gives it up when the user moves on', async ({ page }) => {
+  await connect(page, { stored: snapshot(), hold: ['columns beta'] })
+  await expect(cell(page, 'beta.name')).toBeVisible()
+  const note = page.locator('main').getByRole('status')
+  await page.getByRole('button', { name: 'Add record' }).click()
+  await expect(note).toHaveText('Continuing when the saved table details are confirmed…')
+  await page.getByLabel('Search tables').click()
+  await expect(note).toHaveCount(0)
+  await release(page, 'columns beta')
+  await settle(page)
+  await expect(page.locator('dialog')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Add record' }).click()
+  await expect(page.getByRole('dialog', { name: 'Add record' })).toBeVisible()
+})
+
+test('takes editing away when the table has become a view', async ({ page }) => {
+  await connect(page, { stored: snapshot(), views: ['beta'], hold: ['catalog 0'] })
+  await expect(page.getByRole('button', { name: 'Add record' })).toBeVisible()
+  await page.getByLabel('Select beta', { exact: true }).check()
+  await page.getByLabel('Select alpha', { exact: true }).check()
+  await release(page, 'catalog 0')
+  await expect(page.getByRole('button', { name: 'Add record' })).toHaveCount(0)
+  await expect(cell(page, 'beta.name')).toBeVisible()
+  await page.getByRole('button', { name: 'Drop', exact: true }).click()
+  await expect(page.locator('dialog pre')).toHaveText('DROP TABLE `main`.`alpha`')
+})
+
+test('leaves a readable table that the list does not have', async ({ page }) => {
+  await connect(page, {
+    stored: snapshot(['other', 'alpha'], 'other', { other: rows('other') }),
+    unlisted: ['other'],
+    hold: ['catalog 0'],
+  })
+  await expect(cell(page, 'other.name')).toBeVisible()
+  await release(page, 'catalog 0')
+  await expect(cell(page, 'alpha.name')).toBeVisible()
+  await expect(table(page, 'alpha')).toHaveClass(/active/)
+})
+
+test('leaves a vanished table that was opened from the stored list', async ({ page }) => {
+  await connect(page, {
+    stored: snapshot(['alpha', 'beta', 'gone']),
+    tables: ['alpha', 'beta'],
+    hold: ['catalog 0'],
+  })
+  await expect(cell(page, 'beta.name')).toBeVisible()
+  await table(page, 'gone').click()
+  await expect(page.getByRole('alert')).not.toBeEmpty()
+  await release(page, 'catalog 0')
+  await expect(cell(page, 'alpha.name')).toBeVisible()
+  await expect(page.getByRole('alert')).toBeEmpty()
+})
+
+test('keeps stored columns of tables that were not opened again', async ({ page }) => {
+  const stored = snapshot(undefined, 'beta', { beta: rows('beta'), gamma: rows('gamma') })
+  await connect(page, { stored })
+  await expect.poll(() => saved(page)).toEqual(stored)
+})
+
+test('offers filter columns with their real types', async ({ page }) => {
+  const old = rows('beta').map(([name, , ...rest]) => [name, 'text', ...rest])
+  await connect(page, {
+    stored: snapshot(undefined, 'beta', { beta: old }),
+    hold: ['columns beta'],
+  })
+  await expect(cell(page, 'beta.name')).toBeVisible()
+  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  await release(page, 'columns beta')
+  await expect.poll(async () => (await read(page, 'log')).slice(-1)).toEqual(['rows beta'])
+  await expect(cell(page, 'beta.name')).toBeVisible()
+  await page.getByRole('button', { name: 'Column', exact: true }).click()
+  await expect(page.locator('.column-picker [role=option]').first()).toHaveText('idint')
+})
+
+test('stores nothing after the element is removed', async ({ page }) => {
+  await connect(page)
+  await expect(cell(page, 'alpha.name')).toBeVisible()
+  await studio(page).evaluate((node) => node.remove())
+  await settle(page)
+  expect(await read(page, 'saves')).toEqual([])
 })
