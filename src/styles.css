@@ -1318,8 +1318,9 @@ dialog.draft::backdrop {
 .catalog-columns td:nth-child(2) {
   min-width: 108px;
 }
+/* Fits AUTO_INCREMENT in wider system fonts too. */
 .catalog-columns td:last-child {
-  min-width: 130px;
+  min-width: 142px;
 }
 .catalog-columns button {
   white-space: nowrap;

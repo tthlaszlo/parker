@@ -25,6 +25,13 @@ async function openEditor(page: Page, tables: string[][]) {
   await page.getByText('SQL console', { exact: true }).click()
 }
 
+// CodeMirror ignores Enter for the first 75 ms after the list opens, to avoid accidental picks.
+async function accept(page: Page, name: string) {
+  await expect(page.getByRole('option', { name, exact: true })).toBeVisible()
+  await page.waitForTimeout(150)
+  await page.keyboard.press('Enter')
+}
+
 async function complete(page: Page, text: string) {
   await page.keyboard.press('Escape')
   await page.locator('.cm-content').fill('')
@@ -47,8 +54,7 @@ test('opens quickly on a very large catalog and completes its names', async ({ p
   await expect((await complete(page, 'SELECT tbl_100000.pay')).first()).toHaveText('payload_text')
   await expect((await complete(page, 'SELECT * FROM "Zu')).first()).toHaveText('"Zulu"')
   await complete(page, 'SELECT * FROM zul')
-  await expect(page.getByRole('option', { name: 'Zulu', exact: true })).toBeVisible()
-  await page.keyboard.press('Enter')
+  await accept(page, 'Zulu')
   await expect(page.locator('.cm-content')).toHaveText('SELECT * FROM "Zulu"')
   await expect(await complete(page, 'SELEC')).toContainText(['select'])
 })
@@ -93,7 +99,6 @@ for (const size of [1, 2100])
       'payload_text',
     )
     await complete(page, 'SELECT * FROM sale')
-    await expect(page.getByRole('option', { name: 'sales.2026', exact: true })).toBeVisible()
-    await page.keyboard.press('Enter')
+    await accept(page, 'sales.2026')
     await expect(page.locator('.cm-content')).toHaveText('SELECT * FROM "sales.2026"')
   })

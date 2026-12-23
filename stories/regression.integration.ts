@@ -314,17 +314,20 @@ for (const state of ['structure', 'mariadb-structure']) {
     expect(Math.max(...heights)).toBeLessThan(36)
     // Common types and flags fit too, so a regular pane needs no sideways scrolling.
     if (state === 'structure') return
-    for (const text of ['varchar(255)', 'AUTO_INCREMENT']) {
-      const lines = await table
-        .getByRole('cell', { name: text, exact: true })
-        .first()
-        .evaluate((node) => {
-          const range = document.createRange()
-          range.selectNodeContents(node)
-          return range.getClientRects().length
-        })
-      expect(lines).toBe(1)
-    }
+    // The system font differs between platforms, so wider ones are checked as well.
+    for (const font of ['system-ui', 'Arial', 'Verdana'])
+      for (const text of ['varchar(255)', 'AUTO_INCREMENT']) {
+        const lines = await table
+          .getByRole('cell', { name: text, exact: true })
+          .first()
+          .evaluate((node, font) => {
+            node.style.fontFamily = font
+            const range = document.createRange()
+            range.selectNodeContents(node)
+            return range.getClientRects().length
+          }, font)
+        expect(lines, `${text} in ${font}`).toBe(1)
+      }
   })
 }
 
