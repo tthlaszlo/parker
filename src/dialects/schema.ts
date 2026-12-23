@@ -53,7 +53,13 @@ export function schemaDialect(config: Config) {
   }
 
   // DDL defaults are part of the stored definition and cannot use bind parameters.
-  function literal({ type, defaultValue: value }: Column) {
+  // `size` is the precision and scale of an existing decimal column.
+  function literal(
+    { type, defaultValue: value }: Pick<Column, 'type' | 'defaultValue'>,
+    size?: number[],
+    // The type to report, where the column's own differs from the one it is validated as.
+    name: string = type,
+  ) {
     if (!value) return ''
     switch (type) {
       case 'INTEGER':
@@ -63,9 +69,12 @@ export function schemaDialect(config: Config) {
           return value
         break
       }
-      case 'DECIMAL(12,2)':
-        if (/^-?\d{1,10}(\.\d{1,2})?$/.test(value)) return value
+      case 'DECIMAL(12,2)': {
+        const [precision, scale = 0] = size ?? [12, 2]
+        const [, whole, part = ''] = /^-?(\d+)(?:\.(\d+))?$/.exec(value) ?? []
+        if (whole && whole.length <= precision - scale && part.length <= scale) return value
         break
+      }
       case 'BOOLEAN':
         if (/^(true|false)$/i.test(value)) return value.toUpperCase()
         break
@@ -91,7 +100,7 @@ export function schemaDialect(config: Config) {
         if (/[\\\p{Cc}\p{Cs}]/u.test(value)) throw Error(l.defaultCharacters)
         return `'${value.replaceAll("'", "''")}'`
     }
-    throw Error(format(l.invalidDefault, { type }))
+    throw Error(format(l.invalidDefault, { type: name }))
   }
 
   function requireSupported() {
@@ -241,19 +250,16 @@ export function schemaDialect(config: Config) {
       if (operator === 'IS NULL' || operator === 'IS NOT NULL') return id(column) + ' ' + operator
       if (!comparisons.includes(operator) || !value) throw Error(l.invalidCondition)
       // Stored view definitions cannot contain parameter markers.
-      const quoted = literal({
-        type: 'VARCHAR(255)',
-        defaultValue: value,
-        name: column,
-        nullable: true,
-        primary: false,
-      })
+      const quoted = literal({ type: 'VARCHAR(255)', defaultValue: value })
       return `${id(column)} ${operator} ${quoted}`
     })
     return `CREATE ${pg ? '' : 'SQL SECURITY INVOKER '}VIEW ${target(t)} AS\nSELECT ${names.map(id).join(', ')}\nFROM ${table(source)}${predicates.length ? '\nWHERE ' + predicates.join(' AND ') : ''}`
   }
   return {
     types,
+    requireSupported,
+    literal,
+    target,
     destructive(action: 'dropTable' | 'truncateTable', t: Table) {
       validate(t.schema)
       const command =
