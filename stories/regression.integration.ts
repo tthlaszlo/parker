@@ -114,6 +114,40 @@ test('studio / expired key keeps the string draft', async ({ page }) => {
   await expect(page.locator('main pre')).toHaveText('forest')
 })
 
+test('studio / changed key entry keeps the draft', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--changed-entry&viewMode=story')
+  const dialog = page.getByRole('dialog', { name: 'Edit hash entry' })
+  await expect(dialog.getByRole('alert')).toContainText('changed since it was read')
+  await expect(dialog.getByRole('textbox', { name: 'Value' })).toHaveValue('Meadow')
+  await expect(dialog.getByRole('button', { name: 'Delete' })).toBeVisible()
+  await dialog.getByText('Cancel').click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('gridcell').nth(1)).toHaveText('Forest')
+})
+
+test('studio / refused key entry keeps the draft', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--taken-field&viewMode=story')
+  const dialog = page.getByRole('dialog', { name: 'Add hash entry' })
+  await expect(dialog.getByRole('alert')).toContainText('The field already exists')
+  await expect(dialog.getByRole('textbox', { name: 'Field' })).toHaveValue('name')
+  await expect(dialog.getByRole('textbox', { name: 'Value' })).toHaveValue('Meadow')
+  await dialog.getByText('Cancel').click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('gridcell').nth(1)).toHaveText('Forest')
+})
+
+test('studio / read-only key entries', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--read-only-entries&viewMode=story')
+  const studio = page.locator('parker-studio')
+  await expect(studio.getByRole('gridcell')).toHaveCount(4)
+  await expect(studio.locator('main b', { hasText: 'Plain text' })).toHaveCount(0)
+  await expect(studio.getByRole('button', { name: /^(Add entry|Edit|Delete)$/ })).toHaveCount(0)
+  await studio.locator('[data-at="1:1"]').dblclick()
+  const dialog = page.getByRole('dialog', { name: 'hash entry' })
+  await expect(dialog.getByRole('textbox', { name: 'Value' })).toHaveValue(/long long $/)
+  await expect(dialog.getByRole('button', { name: /^(Save|Delete)$/ })).toHaveCount(0)
+})
+
 for (const state of ['default', 'dark']) {
   test(`add record / ${state}`, async ({ page }) => {
     if (state === 'dark') await page.setViewportSize({ width: 360, height: 580 })

@@ -60,6 +60,26 @@ Redis and Valkey accept one argument array. Return the native JSON-compatible re
 }
 ```
 
+### Key commands
+
+The key browser sends these commands. A host that restricts commands has to allow those for the actions it offers. Reading uses `SCAN`, `TYPE`, `TTL`, `GET`, `HSCAN`, `SSCAN`, `LRANGE`, `ZRANGE` with `WITHSCORES` and `XRANGE`. In a writable workspace, showing a list also sends `LLEN`.
+
+| Action                                                                | Commands                           |
+| --------------------------------------------------------------------- | ---------------------------------- |
+| New string, edit string                                               | `SET`                              |
+| Expiry                                                                | `EXPIRE`, `PERSIST`                |
+| Rename and delete a key                                               | `RENAMENX`, `DEL`                  |
+| Add a list element or stream entry                                    | `RPUSHX`, `XADD` with `NOMKSTREAM` |
+| Add a hash field, set member or sorted set member                     | `EVAL`                             |
+| Delete a set member or stream entry                                   | `SREM`, `XDEL`                     |
+| Edit an entry; delete a hash field, list element or sorted set member | `EVAL`                             |
+
+The console sends whatever you enter in it.
+
+Adding never creates a key, so an expired or deleted one stays gone, and it replaces no field or member. `EVAL` checks the key and the entry, or compares the entry with what was read, and writes in one atomic step, which single commands cannot do. Its [scripts](../src/features/key-scripts.ts) are fixed text with one key in `KEYS`, and take every value from `ARGV`. They run `EXISTS`, `HEXISTS`, `HGET`, `HSET`, `HDEL`, `HPEXPIRETIME`, `HPEXPIREAT`, `LLEN`, `LINDEX`, `LSET`, `LREM`, `SISMEMBER`, `SADD`, `SREM`, `ZSCORE`, `ZADD` and `ZREM`, so an ACL must allow these too. Grant all of them together. A script stops at a refused command and does not undo its earlier writes, so a script with a second writing command first runs it where it changes nothing, and a refusal leaves the key as it was. `HPEXPIRETIME` and `HPEXPIREAT` restore a field expiry after `HSET`; servers that do not know them, such as Valkey 8.1, have none to restore. If `EVAL` is refused, the editor keeps the draft and shows the error of the host. Return replies of the scripts as they are: `ok`, `missing`, `changed`, `exists` or `score`.
+
+Values travel as JSON strings, so bytes that are not UTF-8 cannot be preserved. Return them decoded with replacement characters and Parker leaves those entries unchanged. Return sorted set scores as strings: JSON has no number for `inf`.
+
 Use `{"ok":false,"error":{"code":"QUERY_FAILED","message":"Unknown column"}}` for execution errors. The UI displays the message. Non-success HTTP responses surface their status. Exclude credentials and internal details from errors.
 
 ## Callback mode
@@ -270,7 +290,7 @@ XLSX uses a separate download with text cells. Parker limits the uncompressed wo
 - Use `onEvent` for ready and saved events, and `onError` to handle failures. Keep `keepAlive` off unless your framework temporarily detaches the element.
 - Filters, history and snippets are held in memory by default. Disconnecting normally aborts requests. Call `reset()` to discard session data. The table list and column details persist only through a [`catalogStore`](#stored-catalog).
 - Existing-table CSV import accepts up to 1,000 data rows and 5 MB with a matching header. Values are strings.
-- Use Next batch to page through collection values. Enter commands as JSON arrays such as `["GET","app:theme"]`.
+- Use Next batch to page through collection entries. Enter commands as JSON arrays such as `["GET","app:theme"]`.
 
 ## Create from CSV
 

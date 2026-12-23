@@ -223,15 +223,14 @@ export function shell(ctx: Context, kv: boolean, consoleMode: boolean, reload: (
     )
     if (consoleMode)
       list.append(bar(el('kbd', 'Ctrl / ⌘ + Enter'), el('span', ctx.config.labels?.run ?? 'Run')))
-    if (!kv)
-      for (const [keys, text] of [
-        ['← ↑ → ↓', l.moveCell],
-        ['Home / End', l.rowEnds],
-        ['Ctrl / ⌘ + Home / End', l.pageEnds],
-        ['Page Up / Page Down', l.pageCells],
-        ['Enter / F2', l.editFocused],
-      ])
-        list.append(bar(el('kbd', keys), el('span', text)))
+    for (const [keys, text] of [
+      ['← ↑ → ↓', l.moveCell],
+      ['Home / End', l.rowEnds],
+      ['Ctrl / ⌘ + Home / End', l.pageEnds],
+      ['Page Up / Page Down', l.pageCells],
+      ['Enter / F2', l.editFocused],
+    ])
+      list.append(bar(el('kbd', keys), el('span', text)))
     dialog(ctx, l.shortcuts, list, () => {}, l.close)
   }
   root.onkeydown = (e) => {
