@@ -45,7 +45,7 @@ export type CatalogSnapshot = {
   columns: { schema: string; name: string; rows: CatalogColumn[] }[]
 }
 export interface Config {
-  /** Keeps table and column names between visits, so that the studio starts at once. */
+  /** Keeps the table list and column details, which may be confidential, between visits. */
   catalogStore?: {
     load(scope: CatalogScope): CatalogSnapshot | undefined | Promise<CatalogSnapshot | undefined>
     save(scope: CatalogScope, snapshot: CatalogSnapshot): void | Promise<void>
