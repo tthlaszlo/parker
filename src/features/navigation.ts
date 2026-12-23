@@ -75,7 +75,7 @@ export function navigation(
   const top = bar(
     el('span', config.databaseId || config.dialect, 'mono grow'),
     tool('refresh', l.refreshSchema, () => {
-      state.forget()
+      state.forget(true)
       ctx.refresh()
     }),
   )
@@ -109,7 +109,7 @@ export function navigation(
     selection.hidden = !selected.size
     if (selected.size) {
       const { selectionBar } = await import('./selection')
-      selection.replaceChildren(selectionBar(ctx, selected, label, () => draw()))
+      selection.replaceChildren(selectionBar(ctx, catalog, selected, label, () => draw()))
     }
   }
   side.append(top, toolbar, selection, ...listingNote(ctx, catalog), list)
@@ -186,6 +186,9 @@ export function navigation(
   reveal()
   catalog.listen((grown) => {
     if (!grown) return
+    // Tables that only the stored list had cannot stay selected.
+    for (const table of selected)
+      if (!tables.includes(table as Relation) && selected.delete(table)) void updateSelection()
     redraw(list, draw)
     if (!unlisted || !current || !tables.includes(current)) return
     unlisted = false

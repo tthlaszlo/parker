@@ -156,3 +156,10 @@ export function dialog(
     })
   }
 }
+/** Resolves once no dialog is open, so that a redraw does not change what one acts on. */
+export async function dialogsClosed(root: HTMLElement, signal: AbortSignal) {
+  while (root.querySelector('dialog[open]'))
+    await new Promise((done) =>
+      root.addEventListener('close', done, { capture: true, once: true, signal }),
+    )
+}

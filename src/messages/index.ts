@@ -47,6 +47,7 @@ const common = {
   waitingTables: 'Continuing when all tables are listed…',
   partialTables: 'The table list is incomplete.',
   retryTables: 'Retry table list',
+  catalogStoreError: 'Catalog storage unavailable.',
   connecting: 'Preparing workspace',
   search: 'Search',
   escape: 'Close dialog',

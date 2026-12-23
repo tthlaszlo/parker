@@ -187,7 +187,8 @@ export function shell(ctx: Context, kv: boolean, consoleMode: boolean, reload: (
           el('p', l.confirmReset),
           () => {
             state.clear()
-            reload()
+            // Unlike a reload, this may show the host's stored catalog again.
+            ctx.refresh()
           },
           l.reset,
         ),

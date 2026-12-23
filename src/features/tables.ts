@@ -10,7 +10,27 @@ import {
   type Relation,
 } from '../core/catalog'
 import { decorate, tool } from '../core/icons'
-import { bar, button, type Context, dialog, el, input, loading, select, show } from '../core/ui'
+import {
+  columnsDialog,
+  hiddenByDefault,
+  objectSections,
+  type Picked,
+  reselect,
+  schemaSummary,
+  takeColumns,
+} from '../core/table-view'
+import {
+  bar,
+  button,
+  type Context,
+  dialog,
+  dialogsClosed,
+  el,
+  input,
+  loading,
+  select,
+  show,
+} from '../core/ui'
 import { fieldFromColumn } from '../dialects/fields'
 import { dialect, type Filter, limit, type Sort, type Table } from '../dialects/sql'
 import { format, labels } from '../messages'
@@ -45,12 +65,15 @@ export async function mount(workspace: Context) {
   const { all, query } = queries(workspace.send)
   const label = (t: Table) => (c.dialect === 'postgresql' ? db.table(t) : t.name)
   const columnBatch = limit(c.batchSizes?.columns, 250)
-  const wanted = state.get('table')
-  const last = lastTable(state)
-  const saved = last && label(last) === wanted ? last : undefined
   const batch = limit(c.batchSizes?.tables, 250)
   const catalog = openCatalog(workspace, db, batch)
   const { tables } = catalog
+  const remembered = () => {
+    const wanted = state.get('table')
+    const last = lastTable(state)
+    return { wanted, saved: last && label(last) === wanted ? last : undefined }
+  }
+  let { wanted, saved } = remembered()
   // These reads travel with the first catalog page.
   const { fresh } = catalog
   const early =
@@ -59,30 +82,11 @@ export async function mount(workspace: Context) {
   await catalog.ready
   if (!main.querySelector('.loading')) return
   workspace.root.querySelector('.startup')?.remove()
+  // A stored catalog that arrived meanwhile names the last table.
+  if (!wanted) ({ wanted, saved } = remembered())
   let initial = tables.find((t) => label(t) === wanted)
   if (!wanted || catalog.status === 'complete') initial ??= tables[0]
   const ddl = !flags?.readOnly && !flags?.schemaReadOnly && flags?.schemaEditor !== false
-  const extras: HTMLElement[] = []
-  if (c.dialect === 'postgresql') {
-    for (const kind of ['enums', 'roles', 'policies'] as const) {
-      const section = el('details')
-      section.append(el('summary', l[kind], 'group'))
-      section.ontoggle = () => {
-        if (!section.open || section.childElementCount > 1) return
-        const pending = loading(workspace.i18n)
-        section.append(pending)
-        workspace.run(async () => {
-          try {
-            const { objectList } = await import('./objects')
-            pending.replaceWith(await objectList(workspace, kind, query))
-          } finally {
-            pending.remove()
-          }
-        })
-      }
-      extras.push(section)
-    }
-  }
   const create = ddl ? button(l.createTable, () => {}) : undefined
   // Outlives this view until the schema may have changed.
   const columnCache = catalog.columns
@@ -93,7 +97,7 @@ export async function mount(workspace: Context) {
     catalog,
     initial,
     label,
-    extras,
+    objectSections(workspace, query),
     (table) => {
       chosen = true
       workspace.run(() => switchTable(table))
@@ -163,17 +167,23 @@ export async function mount(workspace: Context) {
     const { run, send } = ctx
     const { count, number } = ctx.i18n
     let size = limit(c.pageSize)
+    // Stored columns are read again, and nothing is written until they are confirmed.
+    let check: ReturnType<typeof catalog.verify> | undefined
+    const allowed = async () => !check || check.confirm()
     const { query, all } = queries(send)
     const consoleEnabled = !flags?.readOnly && !flags?.schemaReadOnly && flags?.console !== false
     const loadColumns = (table: Table, rows?: unknown[][]) =>
       all((n) => db.columns(table, n), columnBatch, columnBatch, rows)
+    const read = (table: Table) =>
+      early ? early(table, tables[0], loadColumns) : loadColumns(table)
     const openSchema = (action: SchemaAction) => () =>
       run(async () => {
         // These forms offer every table.
         const listed = !['createTable', 'dropTable', 'truncateTable'].includes(action)
         if (listed && !(await catalog.whole())) return
         const { editSchema } = await import('./schema')
-        if (ctx.signal.aborted || ctx.root.querySelector('dialog[open]')) return
+        if (!(await allowed()) || ctx.signal.aborted || ctx.root.querySelector('dialog[open]'))
+          return
         editSchema(
           ctx,
           action,
@@ -194,9 +204,7 @@ export async function mount(workspace: Context) {
     const schemaButton = (action: SchemaAction) => button(l[action], openSchema(action))
     ctx.progress(2)
     const meta = selectedTable
-      ? await cached(columnCache, selectedTable, (table) =>
-          catalog.race(table, early ? early(table, tables[0], loadColumns) : loadColumns(table)),
-        )
+      ? await cached(columnCache, selectedTable, (table) => catalog.race(table, read(table)))
       : []
     ctx.signal.throwIfAborted()
     const fields = meta.map((r) => String(r[0])),
@@ -216,24 +224,10 @@ export async function mount(workspace: Context) {
           )
       }
     workspace.schemaSummary = async () => {
-      if (!(await catalog.whole())) return
-      const entries = []
-      for (const table of tables) {
-        const columns = table === selectedTable ? meta : await loadColumns(table)
-        entries.push({
-          schema: table.schema,
-          name: table.name,
-          view: table.view,
-          columns: columns.map(([name, type, nullable, defaultValue, primary]) => ({
-            name,
-            type,
-            nullable,
-            defaultValue,
-            primary: Number(primary) === 1,
-          })),
-        })
-      }
-      return JSON.stringify(entries, null, 2)
+      if (!(await allowed()) || !(await catalog.whole())) return
+      return schemaSummary(tables, async (table) =>
+        table === selectedTable ? meta : await loadColumns(table),
+      )
     }
     if (create) {
       create.onclick = openSchema('createTable')
@@ -249,20 +243,39 @@ export async function mount(workspace: Context) {
       if (catalog.vanished()) return
       throw Error(l.noColumns)
     }
+    const verify = () => catalog.verify(t, () => read(t), outdated)
+    check = verify()
+    let picked: Picked | undefined
+    async function outdated(replace: boolean) {
+      await dialogsClosed(ctx.root, ctx.signal)
+      if (ctx.signal.aborted) return
+      if (replace) {
+        const next = (await catalog.whole()) && !tables.includes(t) ? tables[0] : t
+        if (ctx.signal.aborted) return
+        if (next && next !== t) choose(next)
+        return run(() => switchTable(next))
+      }
+      ;({ layout, hidden } = takeColumns(
+        meta,
+        fields,
+        keys,
+        columnCache.get(t) ?? [],
+        layout,
+        hidden,
+      ))
+      sort = sort.filter((s) => fields.includes(s.column))
+      picked = shownRows?.()
+      check = verify()
+      catalog.completion(t, fields)
+      // Before the first rows there is nothing to show but the data.
+      run(main.querySelector('.structure') ? showStructure : render)
+    }
     catalog.completion(t, fields)
     const editable = !flags?.readOnly && !t.view
     const pref = 'filters:' + label(t)
     let filters: Filter[] = JSON.parse(state.get(pref) ?? '[]'),
       sort: Sort[] = [],
-      hidden = new Set(
-        meta
-          .filter(
-            (r) =>
-              !keys.includes(String(r[0])) &&
-              /^(longtext|mediumtext|bytea|.*blob|jsonb?)$/i.test(String(r[1])),
-          )
-          .map((r) => String(r[0])),
-      ),
+      hidden = new Set(hiddenByDefault(meta, keys)),
       offset = 0
     if (hidden.size === fields.length) hidden.clear()
     let layout = fields.slice()
@@ -300,6 +313,7 @@ export async function mount(workspace: Context) {
     const upload = tool('upload', l.import, () => {})
     const sql = tool('terminal', l.openSql, () => {})
     let showStructure: () => void
+    let shownRows: (() => Picked) | undefined
     const sortButton = tool('sort', l.sortBy, () => {
       const form = el('div', '', 'stack')
       const col = select(fields, l.sortBy),
@@ -364,7 +378,8 @@ export async function mount(workspace: Context) {
         statement = db.read(t, names, filters, order, offset, size + 1)
         result = await query(statement, names)
       } catch (error) {
-        if (!main.contains(pending)) return
+        // Stored columns that are wrong are replaced without an error.
+        if ((await check?.holds()) === false || !main.contains(pending)) return
         catalog.drop(t)
         if (!loader)
           pending.replaceWith(bar(tool('refresh', l.retryTable, () => run(render), true)))
@@ -376,10 +391,24 @@ export async function mount(workspace: Context) {
       const { columns, rows } = result
       const data = rows.slice(0, size)
       const visible = layout.filter((n) => columns.includes(n)).filter((n) => !hidden.has(n))
-      const selected = new Set<number>()
+      const selected = reselect(columns, data, picked)
+      picked = undefined
+      shownRows = () => ({ columns, rows: [...selected].map((i) => data[i]) })
       showStructure = structure
       insert.onclick = () => openRecord()
-      columnsButton.onclick = columnsDialog
+      columnsButton.onclick = () =>
+        columnsDialog(
+          ctx,
+          columnsButton,
+          layout,
+          hidden,
+          (name) => String(meta[fields.indexOf(name)][1]),
+          (nextLayout, nextHidden) => {
+            layout = nextLayout
+            hidden = nextHidden
+            return render()
+          },
+        )
       sql.onclick = () => ctx.console(statement)
       download.disabled = sql.disabled = false
       updateToolbar()
@@ -456,6 +485,7 @@ export async function mount(workspace: Context) {
       function openRecord(index?: number, editing = false) {
         run(async () => {
           const { recordDialog } = await import('../components/add-record')
+          if (!(await allowed())) return
           if (!main.contains(filterButton) || ctx.root.querySelector('dialog[open]')) return
           const initial = new Map<string, unknown>()
           if (index !== undefined) {
@@ -521,6 +551,7 @@ export async function mount(workspace: Context) {
                 l.deleteRecords,
                 el('p', count('confirmDelete', selected.size)),
                 async () => {
+                  if (!(await allowed())) return
                   const queries = [...selected].map((i) => db.write(t, 'DELETE', {}, identity(i)))
                   await (await import('./remove')).removeRows(ctx, queries, () => {
                     if (rows.length === queries.length) offset = Math.max(0, offset - size)
@@ -614,50 +645,6 @@ export async function mount(workspace: Context) {
         }
         main.replaceChildren(head, content)
       }
-      function columnsDialog() {
-        const form = el('div'),
-          search = input(l.searchColumn),
-          list = el('div', '', 'stack')
-        form.append(search, list)
-        const choices = layout.map((n) => {
-          const check = input(n)
-          check.type = 'checkbox'
-          check.checked = !hidden.has(n)
-          const row = bar(
-            check,
-            el('span', n, 'mono grow'),
-            el('small', String(meta[fields.indexOf(n)][1])),
-          )
-          const up = tool('previous', l.moveUp, () => {
-            if (row.previousElementSibling) row.previousElementSibling.before(row)
-          })
-          const down = tool('next', l.moveDown, () => {
-            if (row.nextElementSibling) row.nextElementSibling.after(row)
-          })
-          row.append(up, down)
-          list.append(row)
-          return { row, n, check }
-        })
-        search.oninput = () => {
-          for (const { row, n } of choices)
-            row.hidden = !n.toLowerCase().includes(search.value.toLowerCase())
-        }
-        dialog(
-          ctx,
-          l.columns,
-          form,
-          async () => {
-            if (!choices.some((e) => e.check.checked)) throw Error(l.selectColumn)
-            layout = Array.from(list.children).flatMap((child) =>
-              choices.filter((e) => e.row === child).map((e) => e.n),
-            )
-            hidden = new Set(choices.filter((e) => !e.check.checked).map((e) => e.n))
-            await render()
-          },
-          l.apply,
-          columnsButton,
-        )
-      }
       const indexes = visible.map((n) => columns.indexOf(n))
       const displayed = data.map((row) => indexes.map((i) => row[i]))
       download.onclick = () =>
@@ -685,6 +672,7 @@ export async function mount(workspace: Context) {
         })
       upload.onclick = () =>
         run(async () => {
+          if (!(await allowed())) return
           ;(await import('./files')).importDialog(ctx, fields, (records) =>
             execute(records.map((r) => db.write(t, 'INSERT', r))),
           )
@@ -729,6 +717,7 @@ export async function mount(workspace: Context) {
       ) {
         run(async () => {
           const { inline } = await import('./inline')
+          if (action !== 'copy' && !(await allowed())) return
           if (!main.contains(view) || ctx.root.querySelector('dialog[open]')) return
           editor ??= inline(
             ctx,
@@ -788,7 +777,8 @@ export async function mount(workspace: Context) {
         },
       })
       pending.replaceWith(actions, view, footer)
-      actions.hidden = true
+      selection()
+      actions.hidden = !selected.size
     }
     await render(initialLoader)
   }

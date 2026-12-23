@@ -2,6 +2,7 @@ import { strFromU8, unzipSync } from 'fflate'
 import { describe, expect, it, vi } from 'vitest'
 import { arrayItems, prettyJson } from '../src/components/field-editor'
 import { cached, earlyColumns, openCatalog, Session } from '../src/core/catalog'
+import { parseSnapshot, plainColumns } from '../src/core/snapshot'
 import { keepsSchema } from '../src/core/sql-text'
 import type { Context } from '../src/core/ui'
 import { diskProjection } from '../src/dialects/disk'
@@ -958,5 +959,36 @@ describe('column preload', () => {
     await cached(cache, 'next', async () => rows)
     expect(cache.has('first')).toBe(false)
     expect(cache.has('opened 0')).toBe(true)
+  })
+})
+
+describe('stored catalog', () => {
+  const rows = [['id', 'int', 'NO', null, 1]]
+  const stored = {
+    version: 1,
+    tables: [['public', 'items', 'BASE TABLE']],
+    columns: [{ schema: 'public', name: 'items', rows }],
+  }
+  it('copies only what it knows', () => {
+    const parsed = parseSnapshot({ ...stored, extra: 'rows' })
+    expect(parsed).toEqual({ ...stored, last: undefined })
+    expect(parsed?.columns[0].rows[0]).not.toBe(rows[0])
+  })
+  it('keeps column metadata plain', () => {
+    expect(plainColumns([['id', 'int', 'NO', undefined, 1n, 'int', false, ['a'], null]])).toEqual([
+      ['id', 'int', 'NO', null, 1, 'int', false, ['a'], null],
+    ])
+  })
+  for (const value of [{}, Number.NaN, () => {}, 'x'.repeat(65537), [1]])
+    it(`rejects a column value of type ${typeof value}`, () => {
+      expect(plainColumns([['id', value, 'NO', null, 1]])).toBeUndefined()
+    })
+  it('rejects a snapshot whose properties throw', () => {
+    const hostile = {
+      get version(): number {
+        throw Error('no')
+      },
+    }
+    expect(parseSnapshot(hostile)).toBeUndefined()
   })
 })

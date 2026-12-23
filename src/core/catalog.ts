@@ -1,25 +1,36 @@
 import type { dialect, Table } from '../dialects/sql'
 import type { Preload } from '../features/preload'
 import { normalize, transport } from '../transport'
-import type { Statement } from '../types'
+import type { CatalogSnapshot, Statement } from '../types'
+import { plainColumns, recentLimit, type snapshotStore, takeSnapshot } from './snapshot'
 import type { Context } from './ui'
 /** What one element keeps in memory for one connection, also while another view is shown. */
 export class Session extends Map<string, string> {
   /** The table list, loading or complete, so that the next view can show it at once. */
   listing?: ReturnType<typeof createListing>
   private unsettled = false
+  /** The host's catalog store, if it has one. */
+  store?: ReturnType<typeof snapshotStore>
+  /** The next list starts without the stored one. */
+  bypass = false
+  /** Requests on their way that may change the schema. Nothing is stored meanwhile. */
+  changing = 0
   /** The schema may have changed, so the next view reads the list and the columns again. */
-  forget() {
+  forget(bypass = false) {
+    this.bypass ||= bypass
     const { listing } = this
     this.listing = undefined
     listing?.release()
   }
   /** Sends a request that may change the schema. It may be applied even when it fails. */
   async change<T>(signal: AbortSignal, send: () => Promise<T>) {
-    this.forget()
+    this.forget(true)
+    this.store?.clear()
+    this.changing++
     try {
       return await send()
     } finally {
+      this.changing--
       // The server may still be working on a cancelled request, so the next list is not kept.
       // One that was started meanwhile is forgotten here.
       this.unsettled = signal.aborted && !this.listing
@@ -36,6 +47,7 @@ export class Session extends Map<string, string> {
   }
   override clear() {
     this.forget()
+    this.bypass = false
     super.clear()
   }
 }
@@ -180,6 +192,15 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
   // Tables whose columns were requested ahead of time, which caps those requests.
   const preloaded = new Set<Relation>()
   const listeners: ((grown: boolean) => void)[] = []
+  // Shown from the host's store, until the whole list confirms it.
+  let unconfirmed = false
+  // Tables whose columns came from the store and have not been read since.
+  const unread = new Set<Relation>()
+  // Stored tables that no list holds, for a store that left a long list out.
+  let aside: Relation[] = []
+  // Opened tables, the latest first, whose columns the store keeps.
+  let recent: Relation[] = []
+  let saving: ReturnType<typeof setTimeout> | undefined
   // 'waiting' is 'loading' with an action held back until every table is listed.
   let status: 'loading' | 'waiting' | 'failed' | 'complete' = 'loading'
   // Opened by name before the list reached it.
@@ -205,7 +226,8 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
     view: kind === 'VIEW',
   })
   function merge(rows: unknown[][]) {
-    const known = new Map((pinned ? [pinned, ...tables] : tables).map((t) => [identity(t), t]))
+    const extra = pinned ? [...aside, pinned] : aside
+    const known = new Map([...extra, ...tables].map((t) => [identity(t), t]))
     const listed = new Set<Relation>()
     for (const row of rows) {
       const next = relation(row)
@@ -240,14 +262,18 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
       })
       signal.throwIfAborted()
       merge(rows)
+      if (unconfirmed) confirmList()
+      state.bypass = true
       change('complete', true)
+      save()
       firstPage()
       return true
     } catch (error) {
       // Before the first page the caller reports the failure.
       refuse(error)
       // A list that never arrived has failed too, so that the next view starts it again.
-      if (!tables.length) status = 'failed'
+      // With a stored list on screen, `ready` has resolved and cannot report it.
+      if (!tables.length && !unconfirmed) status = 'failed'
       else if (!signal.aborted) {
         const rows = partial()
         const grown = rows.length > tables.length
@@ -271,7 +297,65 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
       status === 'complete' ? [] : JSON.parse(state.get('schema') ?? '{"names":[]}').names
     state.set('schema', JSON.stringify({ ...shown, names: [...new Set([...previous, ...listed])] }))
   }
+  /** Drops what is kept for tables that the stored list had and the real one lacks. */
+  function confirmList() {
+    unconfirmed = false
+    aside = []
+    const listed = new Set(tables)
+    for (const table of columns.keys()) if (!listed.has(table)) columns.delete(table)
+  }
+  /** Stores a complete list and the columns read in this session, once changes pause. */
+  function save() {
+    if (!state.store) return
+    clearTimeout(saving)
+    saving = setTimeout(() => {
+      // A forgotten list may belong to a changed schema or another connection.
+      if (status !== 'complete' || state.listing !== listing || state.changing) return
+      state.store?.save(takeSnapshot(tables, recent, columns, unread))
+    }, 500)
+  }
+  /** Shows the stored catalog at once, unless the real one has arrived first. */
+  function restore(snapshot: CatalogSnapshot) {
+    if (signal.aborted || tables.length || status !== 'loading') return
+    unconfirmed = true
+    merge(snapshot.tables)
+    const known = new Map(tables.map((t) => [identity(t), t]))
+    const find = (schema: string, name: string) => {
+      const id = identity({ schema, name })
+      let table = known.get(id)
+      // Without a stored list, the opened tables wait aside for the real one.
+      if (!table && !tables.length) {
+        table = relation([schema, name, ''])
+        known.set(id, table)
+        aside.push(table)
+      }
+      return table
+    }
+    const { last } = snapshot
+    const open = last && find(last[0], last[1])
+    if (last && open) {
+      if (!tables.length) Object.assign(open, relation(last))
+      pinned = tables.length ? undefined : open
+      recent = [open]
+      if (!state.has('table')) {
+        state.set('table', config.dialect === 'postgresql' ? db.table(open) : open.name)
+        state.set('last', JSON.stringify({ schema: open.schema, name: open.name, late: false }))
+      }
+    }
+    for (const { schema, name, rows } of snapshot.columns) {
+      const table = find(schema, name)
+      if (!table) continue
+      columns.set(table, rows)
+      unread.add(table)
+      if (!recent.includes(table)) recent.push(table)
+    }
+    if (tables.length || pinned) firstPage()
+    else unconfirmed = false
+  }
+  // The request for the list goes out first, so a slow store delays nothing.
   whole = list()
+  if (!state.bypass) state.store?.load(restore)
+  let opened = false
   const listing = {
     get status() {
       return status
@@ -282,7 +366,8 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
     },
     open(next: Context) {
       view = next
-      const reused = tables.length > 0 || status !== 'loading'
+      const reused = opened && (tables.length > 0 || status !== 'loading')
+      opened = true
       if (status === 'waiting') status = 'loading'
       next.signal.addEventListener('abort', () => {
         listeners.length = 0
@@ -294,6 +379,12 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
       let loading: Promise<void> | undefined
       // A view that was left must not act on what arrives later.
       const current = (listed: boolean) => listed && !next.signal.aborted
+      /** Resolves once every table is listed, or with false when that fails. */
+      const every = () => {
+        if (status === 'failed') retry()
+        if (status === 'loading') change('waiting')
+        return whole.then(current)
+      }
       return {
         tables,
         columns,
@@ -330,11 +421,58 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
           return ready.then(() => next.signal.throwIfAborted())
         },
         retry,
-        /** Resolves once every table is listed, or with false when that fails. Starts a failed list again. */
-        whole() {
-          if (status === 'failed') retry()
-          if (status === 'loading') change('waiting')
-          return whole.then(current)
+        /** Starts a failed list again. */
+        whole: every,
+        /**
+         * Reads stored columns of a table that is opening, and says whether it may be written
+         * to. `outdated` is told when what is shown has to be read again, or replaced.
+         */
+        verify(
+          table: Relation,
+          read: () => Promise<unknown[][]>,
+          outdated: (replace: boolean) => void,
+        ) {
+          const { view } = table
+          const sure = !unconfirmed
+          const stored = columns.get(table)
+          async function compare() {
+            if (!unread.has(table)) return true
+            const rows = await read()
+            const same = JSON.stringify(plainColumns(rows)) === JSON.stringify(stored)
+            if (rows.length) columns.set(table, rows)
+            else columns.delete(table)
+            unread.delete(table)
+            save()
+            if (!same) outdated(!rows.length)
+            return same
+          }
+          let pending: Promise<boolean> | undefined
+          const check = () =>
+            // A failed read is tried again by the next action.
+            (pending ??= compare().catch((error) => {
+              pending = undefined
+              throw error
+            }))
+          if (unread.has(table)) check().catch(() => {})
+          return {
+            /** Settles with false when stored columns explain a failed read of the rows. */
+            holds: () => check().catch(() => true),
+            /** Resolves with false when nothing may be written, after waiting as needed. */
+            async confirm() {
+              if (!(await check())) return false
+              if (sure) return true
+              if (!(await every())) return false
+              // A stored view may be a table by now, or the other way around.
+              if (table.view !== view) outdated(true)
+              return table.view === view && tables.includes(table)
+            },
+          }
+        },
+        /** The tables that may be dropped or truncated: a stored list alone does not count. */
+        async confirmed<T extends Table>(targets: T[]) {
+          if (!unconfirmed) return targets
+          if (!(await every())) return []
+          return targets.filter((t) => (tables as Table[]).includes(t))
         },
         listen(listener: (grown: boolean) => void) {
           listeners.push(listener)
@@ -358,24 +496,31 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
           }
         },
         /** Records the open table, so that the next visit can read it early. */
-        remember({ schema, name }: Relation) {
+        remember(table: Relation) {
+          const { schema, name } = table
+          recent = [table, ...recent.filter((t) => t !== table)].slice(0, recentLimit)
+          save()
           const late = !tables.slice(0, batch).some((t) => t.schema === schema && t.name === name)
           state.set('last', JSON.stringify({ schema, name, late }))
         },
         completion(table: Table, columns: string[]) {
           shown = { table: table.name, columns }
           saveNames()
+          save()
         },
         /** A failed read may mean that the table changed outside Parker. */
         drop(table: Relation) {
           // Requests cancelled by leaving the view say nothing about the table.
-          if (!next.signal.aborted) columns.delete(table)
+          if (next.signal.aborted) return
+          columns.delete(table)
+          unread.delete(table)
+          save()
         },
         /** Reloads for a table without columns that an earlier view listed: it may be gone. */
         vanished() {
           // A reload would close a dialog opened in the meantime.
           if (!reused || next.root.querySelector('dialog[open]')) return false
-          state.forget()
+          state.forget(true)
           next.refresh()
           return true
         },
