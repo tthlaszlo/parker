@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { expect, type Page, test } from '@playwright/test'
+import * as scripts from '../src/features/key-scripts'
 
 const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8' }).trim()
 const seed = `
@@ -217,6 +218,52 @@ async function editsEntries(page: Page, command: Command, fieldExpiry: boolean) 
   expect(command('EXISTS', 'edit-stream')).toBe(0)
 }
 
+/** A script stopped by the ACL at any of its commands must leave the key as it was. */
+function refusesWhole(command: Command, restricted: Command, fieldExpiry: boolean) {
+  const key = 'acl'
+  const state = () => [
+    command('DUMP', key),
+    command('PEXPIRETIME', key),
+    ...(fieldExpiry && command('TYPE', key) === 'hash'
+      ? [command('HPEXPIRETIME', key, 'FIELDS', '1', 'a')]
+      : []),
+  ]
+  const hash = () => {
+    command('HSET', key, 'a', '1', 'b', '2')
+    if (fieldExpiry) command('HEXPIRE', key, '300', 'FIELDS', '1', 'a')
+  }
+  const list = () => command('RPUSH', key, 'x', 'y', 'z')
+  const set = () => command('SADD', key, 'a', 'b')
+  const zset = () => command('ZADD', key, '1', 'a', '2', 'b')
+  const cases: [string, string[], () => unknown, string[]][] = [
+    [scripts.listDelete, ['1', '3', 'y', 'x', 'z', 'marker'], list, ['lrem', 'lset']],
+    [scripts.setReplace, ['a', 'c'], set, ['srem', 'sadd']],
+    [scripts.zsetSet, ['a', '1', 'c', '3'], zset, ['zrem', 'zadd']],
+    [scripts.hashSet, ['a', '1', 'new'], hash, fieldExpiry ? ['hpexpireat', 'hset'] : ['hset']],
+  ]
+  for (const [script, args, make, denied] of cases) {
+    for (const name of denied) {
+      command('DEL', key)
+      make()
+      command('EXPIRE', key, '600')
+      const before = state()
+      command('ACL', 'SETUSER', 'limited', 'reset', 'on', '>pw', '~*', '+@all', '-' + name)
+      expect(String(restricted('EVAL', script, '1', key, ...args)).toLowerCase()).toMatch(
+        /acl|permission|noperm/,
+      )
+      expect(state()).toEqual(before)
+    }
+    command('ACL', 'SETUSER', 'limited', '+@all')
+    expect(restricted('EVAL', script, '1', key, ...args)).toBe('ok')
+  }
+  // Without a rename, a sorted set edit needs no ZREM.
+  command('DEL', key)
+  zset()
+  command('ACL', 'SETUSER', 'limited', '-zrem')
+  expect(restricted('EVAL', scripts.zsetSet, '1', key, 'a', '1', 'a', '5')).toBe('ok')
+  command('DEL', key)
+}
+
 for (const [dialect, image, cli] of [
   ['redis', 'redis:7.4-alpine', 'redis-cli'],
   ['valkey', 'valkey/valkey:8.1-alpine', 'valkey-cli'],
@@ -226,6 +273,20 @@ for (const [dialect, image, cli] of [
     const id = docker('run', '--rm', '--network', 'none', '-d', image)
     const command = (...args: string[]) =>
       JSON.parse(docker('exec', id, cli, '-2', '--json', ...args))
+    // The reply or error text of a command sent as the ACL user of the test.
+    const restricted = (...args: string[]) =>
+      docker(
+        'exec',
+        id,
+        cli,
+        '-2',
+        '--user',
+        'limited',
+        '--pass',
+        'pw',
+        '--no-auth-warning',
+        ...args,
+      )
     try {
       await expect.poll(() => command('PING')).toBe('PONG')
       expect(command('EVAL', seed, '0')).toBe(1)
@@ -294,6 +355,15 @@ for (const [dialect, image, cli] of [
               : kind === 'stream'
                 ? (batch as [string, string[]][]).map(([, fields]) => fields[1])
                 : flat.filter((_, i) => kind === 'set' || i % 2 === (kind === 'hash' ? 1 : 0))
+          // Lists and sorted sets are seeded in order, so their first value follows from the position.
+          const first =
+            kind === 'list' || kind === 'zset'
+              ? 'value-' + (Number(cursor) + 1)
+              : kind === 'stream'
+                ? 'field: value-' + (values.length + 1)
+                : found[0]
+          const column = kind === 'set' || kind === 'zset' ? 0 : 1
+          await expect(page.locator(`main [data-at="0:${column}"]`)).toHaveText(first)
           values.push(...found)
           await expect(page.getByRole('grid')).toHaveAttribute(
             'aria-rowcount',
@@ -356,6 +426,7 @@ for (const [dialect, image, cli] of [
       await click('Save')
       await expect(page.getByRole('alert')).toContainText('no longer exists')
       await editsEntries(page, command, dialect === 'redis')
+      refusesWhole(command, restricted, dialect === 'redis')
     } finally {
       docker('rm', '-f', '-v', id)
     }

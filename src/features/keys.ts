@@ -1,4 +1,15 @@
-import { bar, button, type Context, dialog, el, explorer, input, loading, show } from '../core/ui'
+import {
+  bar,
+  button,
+  type Context,
+  dialog,
+  el,
+  explorer,
+  input,
+  loading,
+  refocus,
+  show,
+} from '../core/ui'
 import { format, labels } from '../messages'
 import { keyLabels } from '../messages/keys'
 import { type Collection, entryView, parse } from './key-entries'
@@ -96,16 +107,38 @@ export async function mount(ctx: Context) {
     key: '',
     position: '0',
   }
-  async function update(key: string) {
+  const grid = () => main.querySelector<HTMLElement>('[role="grid"]')
+  const cell = (at: string) => grid()?.querySelector<HTMLElement>(`[data-at="${at}"]`) ?? null
+  /** Reads the batch again, keeping the scroll position and the grid cell `at`. */
+  async function update(key: string, at?: string) {
     if (shown.key !== key || ctx.signal.aborted) return
     const { position } = shown
+    const view = grid()
+    const scroll = view && ([view.scrollLeft, view.scrollTop] as const)
+    // Focus that has moved to another control of this view stays lost with it.
+    const moved = main.querySelector(':focus') && !view?.querySelector(':focus')
     await open(key, position)
     const { kind, entries } = shown
-    if (shown.key !== key || entries !== 0 || position === '0') return
-    // Index ranges can run out after a deletion. An empty SCAN batch is ordinary.
-    if (kind === 'list' || kind === 'zset')
-      await open(key, String(Math.max(0, Number(position) - 100)))
-    else if (kind === 'stream') await open(key)
+    if (shown.key !== key) return
+    if (entries === 0 && position !== '0') {
+      // Index ranges can run out after a deletion. An empty SCAN batch is ordinary.
+      if (kind === 'list' || kind === 'zset') {
+        const previous = String(Math.max(0, Number(position) - 100))
+        await open(key, previous)
+        if (shown.key === key && shown.entries === 0 && previous !== '0') await open(key)
+      } else if (kind === 'stream') await open(key)
+      if (kind !== 'set' && kind !== 'hash') return
+    }
+    const next = grid()
+    if (!next || !scroll) return
+    next.scrollTo(...scroll)
+    // Renders the rows at this position before one of them takes focus.
+    next.dispatchEvent(new Event('scroll'))
+    if (!at || moved) return
+    const [row, column] = at.split(':').map(Number)
+    // The last row moves up when it is deleted.
+    const last = Number(next.getAttribute('aria-rowcount')) - 2
+    refocus(() => cell(`${Math.min(row, last)}:${column}`))
   }
   async function open(key: string, position = '0') {
     shown = { key, position }
@@ -127,7 +160,9 @@ export async function mount(ctx: Context) {
         } catch (error) {
           // The dialog closes before the request, so offer the text again.
           editString(box.value, error instanceof Error ? error.message : String(error))
-          throw error
+          // A thrown error would take the loading indicator of a key selected meanwhile.
+          ctx.fail(error)
+          return
         }
         await update(key)
       })
@@ -254,10 +289,13 @@ export async function mount(ctx: Context) {
           kind: collection,
           entries: found,
           draw,
-          reload: () => update(key),
-          async removed() {
+          reload: (at) => update(key, at),
+          focus(at) {
+            if (shown.key === key) refocus(() => cell(at))
+          },
+          async removed(at) {
             if (shown.key !== key) return
-            if (String(await cmd('TYPE', key)) !== 'none') return update(key)
+            if (String(await cmd('TYPE', key)) !== 'none') return update(key, at)
             if (shown.key !== key) return
             state.delete('key')
             ctx.refresh()
@@ -266,10 +304,9 @@ export async function mount(ctx: Context) {
       )
     // An unexpected reply is shown as it is.
     else main.append(el('pre', JSON.stringify(value, null, 2)))
-    const reply = value as [unknown, ...unknown[]]
     const next =
       kind === 'set' || kind === 'hash'
-        ? String(reply[0])
+        ? String((value as unknown[] | null)?.[0] ?? '0')
         : found?.length !== 100
           ? '0'
           : kind === 'stream'

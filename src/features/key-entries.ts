@@ -178,15 +178,17 @@ type View = {
   kind: Collection
   entries: Entry[]
   draw: typeof grid
-  /** Reads the current batch again. */
-  reload: () => Promise<void>
+  /** Reads the current batch again, returning to the grid cell `at`. */
+  reload: (at: string) => Promise<void>
   /** Called instead of reload after a deletion, which removes a key with its last entry. */
-  removed: () => Promise<void>
+  removed: (at: string) => Promise<void>
+  /** Returns focus to a cell of this key if it was lost. */
+  focus: (at: string) => void
 }
 
 export function entryView(
   ctx: Context,
-  { key, kind, entries, draw, reload, removed }: View,
+  { key, kind, entries, draw, reload, removed, focus }: View,
 ): HTMLElement[] {
   const { send, config, run } = ctx
   const l = labels(config, keyLabels)
@@ -211,7 +213,7 @@ export function entryView(
     else if (reply !== 'ok') throw Error(format(l.scriptFailed, { error: String(reply) }))
   }
 
-  function confirmRemove(entry: Entry, remove: () => string[]) {
+  function confirmRemove(entry: Entry, remove: () => string[], at: string) {
     const content = el('div')
     content.append(el('p', key), ...entry.name.map((line) => el('p', line)))
     dialog(
@@ -222,16 +224,28 @@ export function entryView(
         try {
           await write(remove())
         } catch (error) {
-          await reload()
-          throw error
+          await reload(at)
+          // Thrown errors would take the loading indicator of a key selected meanwhile.
+          ctx.fail(error)
+          return
         }
-        await removed()
+        await removed(at)
       },
       l.delete,
     )
   }
 
-  function open(entry: Entry, draft = entry.parts.map((part) => part.text), problem = '') {
+  function open(
+    entry: Entry,
+    at: string,
+    draft = entry.parts.map((part) => part.text),
+    problem = '',
+  ) {
+    // The browser cannot return focus to a cell that was read again while the dialog was open.
+    const show = (title: string, action: () => void | Promise<void>, submit?: string) => {
+      dialog(ctx, title, form, action, submit)
+      form.closest('dialog')?.addEventListener('close', () => focus(at))
+    }
     const { update, remove, parts, note } = entry
     const edit = writable && !!update
     const form = el('div', '', 'stack')
@@ -255,13 +269,13 @@ export function entryView(
         bar(
           button(l.delete, () => {
             form.closest('dialog')?.close()
-            confirmRemove(entry, remove)
+            confirmRemove(entry, remove, at)
           }),
         ),
       )
     const title = format(edit ? l.editEntry : l.viewEntry, { type: l[kind] })
-    if (!edit || !update) return dialog(ctx, title, form, () => {}, ctx.i18n.l.close)
-    dialog(ctx, title, form, async () => {
+    if (!edit || !update) return show(title, () => {}, ctx.i18n.l.close)
+    show(title, async () => {
       const next = parts.map((part, i) =>
         part.editable ? typed(boxes[i].value, part.text) : part.text,
       )
@@ -270,11 +284,12 @@ export function entryView(
         await write(update(next))
       } catch (error) {
         // The dialog closes before the request, so offer the draft again.
-        open(entry, next, error instanceof Error ? error.message : String(error))
-        await reload()
-        throw error
+        open(entry, at, next, error instanceof Error ? error.message : String(error))
+        await reload(at)
+        ctx.fail(error)
+        return
       }
-      await reload()
+      await reload(at)
     })
   }
 
@@ -301,9 +316,9 @@ export function entryView(
       {
         widths,
         editable: (i, j) => writable && !!entries[i].update && !!entries[i].parts[j]?.editable,
-        edit: (i) => open(entries[i]),
+        edit: (i, j) => open(entries[i], `${i}:${j}`),
         clipboard: (i, j, _cell, action) => {
-          if (action === 'menu') open(entries[i])
+          if (action === 'menu') open(entries[i], `${i}:${j}`)
           if (action === 'copy') run(() => navigator.clipboard.writeText(entries[i].cells[j]))
         },
       },

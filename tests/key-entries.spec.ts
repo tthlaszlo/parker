@@ -371,3 +371,173 @@ test('keeps cursors across empty batches and drops repeated entries', async ({ p
   await expect(main(page)).toContainText('No entries in this batch')
   await expect(main(page)).toContainText('Batch · 7')
 })
+
+const gate = () => {
+  let release = () => {}
+  const held = new Promise<void>((done) => {
+    release = done
+  })
+  return { held, release }
+}
+
+for (const action of ['save', 'delete', 'string edit']) {
+  test(`keeps loading another key when a ${action} fails`, async ({ page }) => {
+    const write = gate()
+    const read = gate()
+    const { host } = await open(
+      page,
+      { ...samples(), text: { type: 'string', value: 'old', ttl: -1 } },
+      {
+        before: async ({ args }) => {
+          if (['EVAL', 'SET'].includes(args[0])) await write.held
+          if (args[0] === 'TYPE' && args[1] === 'set') await read.held
+        },
+      },
+    )
+    await page.locator('parker-studio').evaluate((node: ParkerStudio) => {
+      const config = node.config as NonNullable<ParkerStudio['config']>
+      node.config = {
+        ...config,
+        onError: (error) => {
+          node.dataset.errors = `${node.dataset.errors ?? ''}${error.message};`
+        },
+      }
+    })
+    if (action === 'string edit') {
+      await click(page, 'text')
+      await click(page, 'Edit')
+      await dialog(page).locator('textarea').fill('draft')
+      host.keys.delete('text')
+      await click(page, 'Save')
+    } else {
+      await cell(page, 0, 1).dblclick()
+      ;(host.keys.get('hash')?.value as string[])[1] = 'someone else'
+      if (action === 'save') {
+        await box(page, 'Value').fill('draft')
+        await click(page, 'Save')
+      } else {
+        await remove(page).click()
+        await remove(page).click()
+      }
+    }
+    await click(page, 'set')
+    write.release()
+    const message = action === 'string edit' ? 'no longer exists' : 'changed since it was read'
+    const banner = page.locator('.error')
+    await expect(banner).toContainText(message)
+    if (action !== 'delete') {
+      await expect(alert(page)).toContainText(message)
+      await expect(dialog(page).locator('textarea').last()).toHaveValue('draft')
+    }
+    await expect(main(page).locator('.loading')).toHaveCount(1)
+    read.release()
+    await expect(main(page).locator('strong')).toHaveText('set')
+    await expect(cell(page, 0, 0)).toHaveText('blue')
+    await expect(banner).toContainText(message)
+    expect(await page.locator('parker-studio').getAttribute('data-errors')).toMatch(/^[^;]+;$/)
+  })
+}
+
+const long = () => ({
+  list: { type: 'list', value: Array.from({ length: 100 }, (_, i) => `item ${i}`), ttl: -1 },
+})
+const viewport = (page: Page) => main(page).getByRole('grid')
+const scrolled = (page: Page) => viewport(page).evaluate((view) => view.scrollTop)
+async function openLast(page: Page) {
+  await cell(page, 0, 1).focus()
+  await page.keyboard.press('Control+End')
+  await expect(cell(page, 99, 1)).toBeFocused()
+  const top = await scrolled(page)
+  expect(top).toBeGreaterThan(1000)
+  await page.keyboard.press('Enter')
+  return top
+}
+
+test('keeps focus and scroll position across saves and deletions', async ({ page }) => {
+  await open(page, long())
+  let top = await openLast(page)
+  await box(page, 'Value').fill('saved')
+  await click(page, 'Save')
+  await expect(cell(page, 99, 1)).toHaveText('saved')
+  await expect(cell(page, 99, 1)).toBeFocused()
+  expect(await scrolled(page)).toBe(top)
+  // The last row moves up when it is deleted.
+  await page.keyboard.press('Enter')
+  await remove(page).click()
+  await remove(page).click()
+  await expect(cell(page, 98, 1)).toBeFocused()
+  await expect(cell(page, 99, 1)).toHaveCount(0)
+  top = await scrolled(page)
+  expect(top).toBeGreaterThan(1000)
+})
+
+test('returns to the cell when Cancel follows a failed save', async ({ page }) => {
+  const { value } = await open(page, long())
+  const top = await openLast(page)
+  await box(page, 'Value').fill('mine')
+  ;(value('list') as string[])[99] = 'theirs'
+  await click(page, 'Save')
+  await expect(alert(page)).toContainText('changed since it was read')
+  await expect.poll(() => scrolled(page)).toBe(top)
+  await expect(cell(page, 99, 1)).toHaveText('theirs')
+  await click(page, 'Cancel')
+  await expect(cell(page, 99, 1)).toBeFocused()
+  expect(await scrolled(page)).toBe(top)
+})
+
+test('leaves focus where it moved while saving', async ({ page }) => {
+  const write = gate()
+  await open(page, long(), {
+    before: async ({ args }) => {
+      if (args[0] === 'EVAL') await write.held
+    },
+  })
+  const top = await openLast(page)
+  await box(page, 'Value').fill('saved')
+  await click(page, 'Save')
+  const pattern = page.getByPlaceholder('Pattern')
+  await pattern.focus()
+  write.release()
+  await expect(cell(page, 99, 1)).toHaveText('saved')
+  await expect(pattern).toBeFocused()
+  expect(await scrolled(page)).toBe(top)
+})
+
+test('opens the first batch when the current and previous ones are empty', async ({ page }) => {
+  const list = Array.from({ length: 201 }, (_, i) => `item ${i}`)
+  const { value } = await open(page, { list: { type: 'list', value: list, ttl: -1 } })
+  await click(page, 'Next batch')
+  await expect(main(page)).toContainText('Batch · 100')
+  await click(page, 'Next batch')
+  await expect(cell(page, 0, 1)).toHaveText('item 200')
+  await cell(page, 0, 1).dblclick()
+  await box(page, 'Value').fill('mine')
+  // Another client trims the list to less than the previous batch.
+  ;(value('list') as string[]).splice(50)
+  await click(page, 'Save')
+  await expect(main(page)).toContainText('Batch · 0')
+  await expect(cell(page, 0, 1)).toHaveText('item 0')
+})
+
+for (const type of ['hash', 'set']) {
+  test(`shows a null ${type} batch reply as it is`, async ({ page }) => {
+    const errors: Error[] = []
+    page.on('pageerror', (error) => errors.push(error))
+    await page.goto('/')
+    await page.locator('parker-studio').evaluate((node: ParkerStudio, type) => {
+      node.config = {
+        dialect: 'redis',
+        databaseId: 'null',
+        commandFn: async ([command]) => {
+          if (command === 'SCAN') return ['0', ['gone']]
+          if (command === 'TYPE') return type
+          return command === 'TTL' ? -2 : null
+        },
+      }
+    }, type)
+    await expect(main(page).locator('pre')).toHaveText('null')
+    await expect(main(page)).toContainText('Batch · 0')
+    await expect(page.locator('.error')).toBeEmpty()
+    expect(errors).toEqual([])
+  })
+}
