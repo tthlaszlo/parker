@@ -4,7 +4,7 @@ import { strFromU8, unzipSync } from 'fflate'
 import type { Config, ParkerStudio } from '../src'
 import { keyHost, serve, sqlHost } from './support/host'
 
-// Step numbers refer to docs/test-plan.md. Run `pnpm build` first.
+// Run `pnpm build` first.
 const setup = `
   CREATE TABLE public.items (id INTEGER PRIMARY KEY, label TEXT, quantity INTEGER);
   INSERT INTO public.items VALUES (1,'Alpha',10),(2,'Beta',30),(3,'Gamma',20),(4,'Delta',40),(5,'Epsilon',50);

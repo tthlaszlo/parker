@@ -1,14 +1,63 @@
+<div align="center">
+
 # Parker
 
-Parker is an open-source database studio you can embed in a web application. Give users a place to explore tables, edit records, run queries and inspect keys without leaving your app.
+**An open-source database studio you can embed in your web application.**
 
-Parker runs in the browser as a custom element. Your application owns the database connection, credentials and permissions. Connect the element to a single HTTP endpoint or supply callbacks for your existing API.
+Explore tables, edit records, run queries and inspect keys without leaving your app.
 
-**Status** · The first npm release is in preparation. Use the playground or install a locally built tarball until the release is published.
+[![CI](https://github.com/tthlaszlo/parker/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tthlaszlo/parker/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-106b59)](LICENSE)
+
+[Try it locally](#try-it-locally) · [Embed it](#embed-parker) · [User guide](docs/usage.md) · [Integration guide](docs/integration.md) · [Changelog](CHANGELOG.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/studio-dark.png">
+  <img src="docs/images/studio-light.png" alt="Parker showing a sample projects table, with the table list in the sidebar and rows in a grid" width="900">
+</picture>
+
+</div>
+
+Parker runs in the browser as a custom element, `<parker-studio>`. Your application owns the database connection, credentials and permissions. Connect the element to a single HTTP endpoint or supply callbacks for your existing API.
+
+> [!NOTE]
+> The first npm release is in preparation. Until it is published, use the playground or install a [locally built package](#install-the-package).
+
+## Why Parker
+
+- **Works with any framework.** Use it in plain HTML, React, Vue, Angular or Svelte. Each instance has its own Shadow DOM and state.
+- **Small at startup.** The first SQL view loads about 37 KB of gzipped JavaScript. The editor, file tools and other optional features load on demand, and the package installs no runtime dependencies.
+- **Your backend stays in charge.** Parker generates parameterized SQL and your server decides what to run. It never retries writes automatically.
+- **Five engines, one element.** Work with PostgreSQL, MySQL, MariaDB, Redis and Valkey.
+- **Fits your product.** Set light, dark or system colors, override design tokens, translate labels and turn tools off with feature flags.
+
+## Features
+
+| Area             | What you can do                                                                                                                                                                             |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Browse**       | Filter, sort and page on the server. Reorder or hide columns, preview related rows and show an optional total row count.                                                                    |
+| **Edit**         | Edit cells inline or in a typed record form. Stage several changes, paste from a spreadsheet, then save or discard. Updates and deletes require a complete primary key.                     |
+| **Query**        | Run a selection or the whole editor, format SQL, use `EXPLAIN` and switch between grid and JSON results. Organize [snippets](docs/integration.md#snippets) in folders and import SQL files. |
+| **Schema**       | Create and rename tables, add columns, indexes and constraints, and define views. [Review the generated SQL](docs/integration.md#visual-schema-editor) before confirming.                   |
+| **Import**       | Load CSV into an existing table or [create a table from a CSV file](docs/integration.md#create-from-csv).                                                                                   |
+| **Export**       | Save a selection, the current page or the filtered table as CSV, JSON or XLSX. [Stream large CSV and JSON files](docs/integration.md#streaming-exports) to disk or to your own stream.      |
+| **Explore keys** | Scan by pattern and browse prefixes. Inspect strings, hashes, lists, sets, sorted sets and streams. Edit strings, append collection entries, rename keys, manage expiry and run commands.   |
+
+The [user guide](docs/usage.md) explains each part of the workspace, including keyboard shortcuts.
+
+## Database support
+
+| Engine            | Available in the preview                                                                        |
+| ----------------- | ----------------------------------------------------------------------------------------------- |
+| MariaDB and MySQL | Browse tables and views, inspect columns, indexes and relationships, filter, sort and edit rows |
+| PostgreSQL        | The same SQL workspace with schema-qualified names and numbered parameters                      |
+| Redis and Valkey  | Scan keys by pattern, explore prefixes, inspect values and expiry, rename keys and run commands |
+
+The [integration suites](CONTRIBUTING.md#sql-integration) exercise all five engines in disposable containers with synthetic data.
 
 ## Try it locally
 
-Use Node.js 24 and pnpm 12.25.1.
+You need Node.js 24 and pnpm 12.25.1.
 
 ```sh
 git clone https://github.com/tthlaszlo/parker.git
@@ -19,45 +68,33 @@ pnpm dev
 
 Open the URL printed by Vite. The playground starts with synthetic data in memory. Edit a project, filter by status or switch to the key browser. Reload to restore the sample data.
 
-The sample adapter understands a subset of generated queries and commands. You can preview schema changes in sample mode. Applying them requires a connected SQL database. To test your own backend, set `VITE_PARKER_ENDPOINT` in `playground/.env.local` and restart Vite. Use a disposable test database. Operations against an external endpoint can change real data.
+The sample adapter understands a subset of generated queries and commands. You can preview schema changes in sample mode, but applying them requires a connected SQL database.
 
-## Using the workspace
+<details>
+<summary><strong>Connect the playground to your own backend</strong></summary>
 
-The startup card shows progress as Parker prepares the workspace and loads the catalog, columns and first page. Drag the divider to resize the sidebar or use its header to collapse it or enter full screen.
+Set `VITE_PARKER_ENDPOINT` in `playground/.env.local` and restart Vite. Use a disposable test database, because operations against an external endpoint can change real data.
 
-- **Tables** lists tables and views by schema. Use Ctrl/⌘ + K to focus search. The arrows beside the table name revisit recent tables. Switching tables keeps the sidebar in place and shows a loading indicator over a skeleton grid while columns and rows arrive. The animation respects reduced motion preferences.
-- Click the row range to edit **Limit** and **Offset**. Sorting or applying filters returns to the first page. **Refresh data** reloads the current page. **Refresh schema** in the sidebar reloads the catalog and columns and resets paging. The table list and the columns of opened tables are reused, also after using the console, so refresh the schema after changing tables outside Parker. Save or discard inline edits before paging or refreshing.
-- **Data** opens filters above the grid. Select the column name to search columns by name and see their data types. Use the arrow keys and Enter to choose a column, or Escape to cancel. Add conditions with **Add filter** and choose **and** or **or** on each subsequent row. SQL evaluates **and** before **or**. Press Enter in a value field or choose **Apply filters** to refresh the grid. Blank conditions are ignored. For enum columns, choose a declared value from the list. With **in**, select multiple enum values using Ctrl or Cmd. Pattern operators such as **like** accept free text. Use **is empty** for an empty string, **is null** for SQL NULL, and comma-separated values for **in**. Use **Clear** to reset the panel and return to the first page. Use the column picker to reorder or hide fields. Click column headers to build a multi-column sort. The header checkbox selects the current page. Select one row and choose **Edit** or **View** for the record form.
-- **Inline editing** starts with a double-click on a non-key, non-automatic cell in a writable table with a complete primary key. The editor matches the column type, with the same controls as the record form. Use Shift+Enter for a newline in multiline text, Enter in an input to stage and Escape to cancel the current edit. **Stage change** is available once the value differs. Invalid values stay in the editor until corrected. Check NULL for SQL NULL or uncheck it and clear the text for an empty string. **Save changes** issues one independent UPDATE per changed row, using only changed fields. Failed rows stay marked for explicit correction or retry. Verify uncertain outcomes before retrying. **Discard changes** drops pending edits only. Save or discard before navigating. Disconnecting or replacing the configuration clears drafts.
-- **Cell clipboard** uses right-click Copy or Paste, or Ctrl/⌘+C and Ctrl/⌘+V on a focused table cell. Copy includes the full current draft or value (SQL NULL copies as literal `NULL`). Paste stages plain text from the starting cell in visible column order. Tabs separate fields and line breaks separate rows. Empty fields stay empty strings. The entire rectangle must fit editable cells on the current page. Review the drafts before saving or discarding. Clipboard access requires browser permission in a secure context.
-- **Add record** opens a form with column types and primary keys. Typing selects **Value**. Choose **Skip** to omit a column and let the database apply its default, **Value** with an empty input for an empty string, or **NULL** for a database null. **Duplicate** starts with the selected row and skips its primary keys. Ctrl/⌘ + Enter saves and Escape discards an unsent draft. If the database rejects a write, the form keeps your inputs for review.
-- **Field editors** are shared by Add record, Edit, Duplicate and inline editing. Pick an ENUM value, search a related table by key or name, or enter the key directly. They also support switches, dates, timestamps, exact numeric text, multiline text, JSON formatting, UUID generation and PostgreSQL arrays. Edit starts with every column set to Skip and writes only the values you enable. See [field metadata and limits](docs/integration.md#field-editors).
-- **Structure** shows precise column types, generated expressions, named constraints, indexes, incoming references and a DDL preview for PostgreSQL, MySQL and MariaDB tables. PostgreSQL also shows row security and policies. Schema edits still require a SQL preview and confirmation.
-- **SQL console** keeps searchable snippets beside the editor and displays results below it. Run executes the selection or the full editor when nothing is selected. Run all submits the entire editor in one request. Hosts can return [ordered statement results](docs/integration.md#multiple-console-results) for separate tabs with timings and errors. Explain prefixes the selected SQL or editor contents with `EXPLAIN`. Use a single statement for Explain.
-- **Settings** controls row density, schema grouping and optional row counts. Table disk usage is off by default. Enabling it adds size calculations to catalog pages for base tables. PostgreSQL includes indexes and TOAST for ordinary tables. MySQL and MariaDB report data plus index length, which can be approximate. A dash means unavailable, including when a restricted catalog read falls back to the plain list. Refresh the schema to update sizes. **Tools** offers a JSON schema summary and a table SQL preview with indexes. Copy the SQL or open a fresh console draft without running it. Reset requires confirmation.
-
-## Database support
-
-| Engine            | Available in the preview                                                                        |
-| ----------------- | ----------------------------------------------------------------------------------------------- |
-| MariaDB and MySQL | Browse tables and views, inspect columns, indexes and relationships, filter, sort and edit rows |
-| PostgreSQL        | The same SQL workspace with schema-qualified names and numbered parameters                      |
-| Redis and Valkey  | Scan keys by pattern, explore prefixes, inspect values and expiry, rename keys and run commands |
-
-The [integration suites](CONTRIBUTING.md) exercise all five engines in disposable containers with synthetic data.
+</details>
 
 ## Embed Parker
 
-### Local npm package
+### Install the package
 
-After installing the development dependencies, run these commands in the Parker checkout.
+Build the archive in the Parker checkout after installing the development dependencies.
 
 ```sh
 pnpm build
 npm pack --pack-destination ..
 ```
 
-In your application, run `npm install /path/to/tthlaszlo-db-studio-0.1.0.tgz` with the archive from the parent directory. Import the package in your browser entry point before rendering the element.
+Then install it in your application.
+
+```sh
+npm install /path/to/tthlaszlo-db-studio-0.1.0.tgz
+```
+
+Import the package in your browser entry point and set `config` as a JavaScript property.
 
 ```ts
 import '@tthlaszlo/db-studio'
@@ -65,13 +102,14 @@ import type { Config } from '@tthlaszlo/db-studio'
 
 const config: Config = { dialect: 'postgresql', endpoint: '/api/database' }
 const studio = document.createElement('parker-studio')
+studio.style.height = '640px'
 studio.config = config
 document.body.append(studio)
 ```
 
-For React 19 with TypeScript, also add `import type {} from '@tthlaszlo/db-studio/react'` to enable JSX types. The package includes its optional tools in lazy chunks. It installs no runtime dependencies.
+For React 19 with TypeScript, also add `import type {} from '@tthlaszlo/db-studio/react'` to enable JSX types. See the [bindings for React, Vue, Angular and Svelte](docs/integration.md#host-bindings).
 
-### Static hosting
+### Or serve the files yourself
 
 Run `pnpm build` and copy the entire `dist` directory to a static path served by your application. Keep the generated chunks together so features can load on demand.
 
@@ -92,42 +130,80 @@ Run `pnpm build` and copy the entire `dist` directory to a static path served by
 </script>
 ```
 
-Set `config` as a JavaScript property. Each instance has its own Shadow DOM and state. Use `refresh()` after external changes, `reset()` to clear session state and `restart()` to reconnect.
+### Connect your backend
 
-See the [integration guide](docs/integration.md) for the HTTP protocol, callback examples and framework bindings. The [TypeScript definitions](src/types.ts) list the configuration options.
+Parker sends JSON to your endpoint via POST.
 
-## Working with data
+```json
+{
+  "version": 1,
+  "databaseId": "inventory",
+  "type": "query",
+  "sql": "SELECT id, name FROM products WHERE id = $1",
+  "params": [42]
+}
+```
 
-- **Browse** a table with server-side filters, sorting and pagination. Select a row to inspect or edit it. Updates and deletes require a complete primary key.
-- **Query** the database in the SQL console. Run a selection with Ctrl/⌘ + Enter, format SQL, manage [snippet folders and SQL imports](docs/integration.md#snippets) and switch between grid and JSON results.
-- **Edit the schema** with forms to create or rename tables, create indexes and constraints, add generated columns, add or rename regular columns and define or replace views. Review the [generated SQL](docs/integration.md#visual-schema-editor) before confirming a change.
-- **Transfer** data with CSV imports and CSV, JSON or XLSX exports. Export a selection, the current page or the filtered table. [Stream large CSV and JSON files](docs/integration.md#streaming-exports) to disk or a writable stream supplied by your app.
-- **Explore keys** with cursor-based scans. Inspect strings, hashes, lists, sets, sorted sets and streams. Edit strings, append collection entries and manage expiry.
+Your server authenticates the request, runs the statement and returns the rows.
 
-## Performance and customization
+```json
+{
+  "ok": true,
+  "result": {
+    "columns": ["id", "name"],
+    "rows": [[42, "Notebook"]],
+    "rowCount": 1
+  }
+}
+```
 
-The SQL workspace and key browser load separately. The grid renders visible cells with a small buffer, and long table lists keep only nearby rows in the document. The editor, formatter, alternate keybindings and file tools load only when requested. Loading placeholders occupy the workspace while requests are pending.
+The [HTTP protocol](docs/integration.md#http-protocol-v1) also covers transactions, key commands and errors. If you already have an API, use [callbacks](docs/integration.md#callback-mode) instead.
 
-Use `theme.mode` for light, dark or system colors. Override individual tokens through `cssVariables`, including `--bg`, `--ink`, `--accent`, `--panel`, `--line` and `--radius`. Feature flags control which tools appear.
+> [!IMPORTANT]
+> Parker is a browser UI. Authenticate every request, enforce permissions, query limits and timeouts on the server, and keep database credentials there. Feature flags such as `readOnly` only control which actions are shown. See [Security](SECURITY.md).
 
-Set `locale` and supply [typed labels](docs/integration.md#localization) to translate each instance independently. Parker formats counts with the browser's locale rules and uses English for missing messages.
+## Configuration
+
+| Option                                  | Purpose                                                                                                                    |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `dialect`                               | Required. `postgresql`, `mysql`, `mariadb`, `redis` or `valkey`                                                            |
+| `databaseId`                            | Distinguishes connections. Use a stable value for each database                                                            |
+| `endpoint`, `headers`                   | HTTP endpoint and request headers, as an object or a function                                                              |
+| `queryFn`, `transactionFn`, `commandFn` | [Callbacks](docs/integration.md#callback-mode) that replace HTTP for their operation                                       |
+| `features`                              | Turns off tools such as `console`, `schemaEditor`, `import` or `export`, or sets `readOnly`                                |
+| `theme`, `cssVariables`                 | Color mode, accent color, border radius and tokens such as `--bg`, `--ink`, `--accent`, `--panel`, `--line` and `--radius` |
+| `locale`, `labels`                      | [Translations](docs/integration.md#localization) for each instance, with English as the fallback                           |
+| `pageSize`                              | Initial rows per page, 50 by default                                                                                       |
+| `snippetStore`, `catalogStore`          | Optional storage for [snippets](docs/integration.md#snippets) and the [table list](docs/integration.md#stored-catalog)     |
+| `onEvent`, `onError`                    | Ready and saved events, and failures                                                                                       |
+
+The [TypeScript definitions](src/types.ts) list every option, and the integration guide describes [controls and limits](docs/integration.md#controls-and-limits).
+
+Call `refresh()` after external changes, `reset()` to clear session state and `restart()` to reconnect.
 
 ## Development
 
 | Command             | Purpose                                           |
 | ------------------- | ------------------------------------------------- |
 | `pnpm dev`          | Start the sample playground                       |
+| `pnpm storybook`    | Browse the component catalog                      |
 | `pnpm build`        | Build browser modules and TypeScript declarations |
 | `pnpm test`         | Run unit tests                                    |
 | `pnpm test:e2e`     | Run browser tests                                 |
 | `pnpm test:package` | Install and verify the npm tarball offline        |
 | `pnpm size`         | Check gzip budgets after building                 |
-| `pnpm check`        | Run all checks                                    |
+| `pnpm check`        | Run all checks that work without Docker           |
 
 Install Chromium once with `pnpm exec playwright install chromium`. To use an installed Google Chrome, set `CHROME_CHANNEL=chrome`.
 
 ## Roadmap
 
-- Expand visual schema editing, collection editing and keyboard navigation.
+Next up are broader visual schema editing, collection editing and keyboard navigation.
 
-See [Contributing](CONTRIBUTING.md) and [Security](SECURITY.md). Parker is available under the [MIT License](LICENSE).
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. Start with the [contributing guide](CONTRIBUTING.md), and report vulnerabilities as described in [Security](SECURITY.md).
+
+## License
+
+Parker is available under the [MIT License](LICENSE).
