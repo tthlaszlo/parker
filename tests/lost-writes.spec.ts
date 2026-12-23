@@ -77,6 +77,50 @@ test('keeps the record draft when an update matches no row', async ({ page }) =>
   expect(writes).toHaveLength(3)
 })
 
+test('keeps the record form closed for changes staged while it loads', async ({ page }) => {
+  let release = () => {}
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/slow-record', async (route) => {
+    const { sql } = route.request().postDataJSON()
+    // The form reads the hidden column before it opens.
+    const hidden = sql.startsWith('SELECT "note"')
+    if (hidden) await held
+    const result = sql.includes('information_schema.tables')
+      ? [['public', 'items', 'BASE TABLE']]
+      : sql.includes('information_schema.columns')
+        ? [
+            ['id', 'integer', 'NO', null, 1],
+            ['label', 'text', 'YES', null, 0],
+            ['note', 'jsonb', 'YES', null, 0],
+          ]
+        : hidden
+          ? [['{}']]
+          : [[1, 'Alpha']]
+    await route.fulfill({ json: { ok: true, result } })
+  })
+  await page.goto('/')
+  await page.locator('parker-studio').evaluate((node: ParkerStudio) => {
+    node.config = { dialect: 'postgresql', databaseId: 'slow-record', endpoint: '/slow-record' }
+  })
+  const dialog = page.getByRole('dialog')
+  const reading = page.waitForRequest((r) => !!r.postData()?.includes('SELECT \\"note'))
+  await page.getByRole('gridcell', { name: '1', exact: true }).dblclick()
+  await reading
+  await page.getByRole('gridcell', { name: 'Alpha' }).dblclick()
+  await dialog.locator('textarea').fill('Changed')
+  await click(page, 'Stage change')
+  await expect(page.getByText('Changed rows: 1')).toBeVisible()
+  const read = page.waitForResponse('**/slow-record')
+  release()
+  await (await read).finished()
+  // Lets the answer reach the view.
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 100)))
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText('Changed rows: 1')).toBeVisible()
+})
+
 test('reports a single delete that matches no row and refreshes the grid', async ({ page }) => {
   let deletes = 0
   await connect(

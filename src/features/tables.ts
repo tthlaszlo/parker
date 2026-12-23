@@ -494,6 +494,7 @@ export async function mount(workspace: Context) {
         ctx.config.onEvent?.('saved', { count: queries.length })
         await render()
       }
+      let editor: ReturnType<typeof import('./inline').inline> | undefined
       function openRecord(index?: number, editing = false) {
         run(async () => {
           const { recordDialog } = await import('../components/add-record')
@@ -514,6 +515,8 @@ export async function mount(workspace: Context) {
               for (const [j, name] of result.columns.entries()) initial.set(name, result.rows[0][j])
             }
           }
+          // Changes may have been staged, or another dialog opened, while the form was loading.
+          if (editor?.drafts.rows.size || ctx.root.querySelector('dialog[open]')) return
           recordDialog(
             ctx,
             label(t),
@@ -745,7 +748,6 @@ export async function mount(workspace: Context) {
         pending.replaceWith(empty, footer)
         return
       }
-      let editor: ReturnType<typeof import('./inline').inline> | undefined
       const definitions = visible.map((name) => fieldFromColumn(meta[fields.indexOf(name)]))
       const writable = (i: number, j: number) =>
         displayed[i]?.[j] !== undefined &&
