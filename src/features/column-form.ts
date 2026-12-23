@@ -10,6 +10,8 @@ import type { Config, Statement } from '../types'
 export type Plan = {
   /** Shown with the statements. The change then needs the data loss acknowledgement. */
   warnings: string[]
+  /** The acknowledgement's caption, where the change is not about data loss. */
+  acknowledge?: string
   /** Fails when the server no longer matches what the statements were made from. */
   verify?: () => Promise<void>
 }

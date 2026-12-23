@@ -61,7 +61,7 @@ type Read = (statement: Statement, names: string[]) => Promise<unknown[][]>
 const tokens = /'(?:[^'\\]|\\[\s\S]|'')*'|`(?:[^`]|``)*`|\/\*[\s\S]*?\*\/|\s+|[\s\S]/g
 
 /** Splits at spaces, except inside quotes, comments and parentheses. */
-function words(text: string) {
+export function words(text: string) {
   const list: string[] = []
   let word = ''
   let depth = 0

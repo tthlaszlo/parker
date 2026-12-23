@@ -69,6 +69,7 @@ export function sample(extended = false) {
     if (sql.includes('FROM pg_catalog.pg_roles')) return [{ name: 'sample_reader', login: false }]
     if (sql.includes('FROM pg_catalog.pg_policies')) return []
     if (sql.startsWith('EXPLAIN ')) return [{ plan: 'Sample query plan' }]
+    if (sql.includes('character_set_client')) return [{ client: 'utf8mb4' }]
     const args = Object.values(params)
     const entity = String(args[1])
     if (sql.startsWith('SHOW CREATE TABLE ')) {
@@ -92,6 +93,48 @@ export function sample(extended = false) {
         },
       ]
     }
+    // Dropping reads the table's indexes or constraints, and referential actions its columns.
+    if (sql.includes('AS clustered')) {
+      const plain = { owner: null, parent: null, also: null, clustered: 0, replica: 0 }
+      const primary = { ...plain, name: `${entity}_pkey`, kind: 'PRIMARY KEY' }
+      if (sql.includes('pg_get_indexdef'))
+        return [
+          {
+            ...primary,
+            definition: `CREATE UNIQUE INDEX ${entity}_pkey ON public.${entity} USING btree (id)`,
+            owner: `${entity}_pkey`,
+          },
+          {
+            ...plain,
+            name: `${entity}_name_idx`,
+            kind: 'INDEX',
+            definition: `CREATE INDEX ${entity}_name_idx ON public.${entity} USING btree (name)`,
+          },
+        ]
+      return [
+        { ...primary, definition: 'PRIMARY KEY (id)' },
+        ...(entity === 'projects'
+          ? [
+              {
+                ...plain,
+                name: 'tasks_nonnegative',
+                kind: 'CHECK',
+                definition: 'CHECK (tasks >= 0)',
+              },
+            ]
+          : []),
+      ]
+    }
+    if (sql.includes('AS computed'))
+      return schemas[entity].map((field) => ({
+        field,
+        required: Number(field !== 'team_id'),
+        computed: 0,
+        fallback: null,
+        ns: args[0],
+        entity,
+      }))
+    if (sql.includes('AS used')) return []
     // The schema editor reads one column: its definition and what else uses it.
     const column = String(args[2])
     const indexed =

@@ -1,11 +1,21 @@
 import { bar, button, type Context, el, input, select } from '../core/ui'
-import { type Column, comparisons, schemaDialect } from '../dialects/schema'
+import { constraintDialect } from '../dialects/constraint'
+import {
+  type Column,
+  type ColumnFact,
+  type Condition,
+  checkOperators,
+  comparisons,
+  needsFacts,
+  schemaDialect,
+} from '../dialects/schema'
 import type { Table } from '../dialects/sql'
 import { format, labels } from '../messages'
 import { schemaLabels } from '../messages/schema'
 import { sqlLabels } from '../messages/sql'
 import type { Statement } from '../types'
 import { check, columnForm, field, type Plan } from './column-form'
+import { dropForm } from './drop-form'
 import css from './schema.css?inline'
 
 export type SchemaAction =
@@ -70,12 +80,81 @@ function orderedColumns(l: Messages, body: HTMLElement, names: string[]) {
   return selected
 }
 
+/** The comparisons of a CHECK, combined with AND or OR. */
+function checkForm(l: Messages, body: HTMLElement, names: string[]) {
+  const rows = new Map<HTMLElement, () => Condition>()
+  const list = el('div')
+  const join = select(['AND', 'OR'], l.combineWith)
+  const joinField = field(l.combineWith, join)
+  function add(removable: boolean) {
+    const column = select(names, l.columnName)
+    const operator = select(checkOperators, l.checkOperator)
+    const operand = select(['number', 'text', 'column'], l.compareWith, [
+      l.numberOperand,
+      l.textOperand,
+      l.columnOperand,
+    ])
+    const value = input(l.checkValue)
+    const caption = document.createTextNode(l.checkValue)
+    const valueField = el('label')
+    valueField.append(caption, value)
+    const other = select(names, l.otherColumn)
+    const otherField = field(l.otherColumn, other)
+    function sync() {
+      const unary = operator.value.startsWith('IS ')
+      const title = operand.value === 'text' ? l.textValue : l.checkValue
+      caption.data = value.placeholder = title
+      value.setAttribute('aria-label', title)
+      operand.disabled = unary
+      valueField.hidden = unary || operand.value === 'column'
+      otherField.hidden = unary || operand.value !== 'column'
+    }
+    operator.onchange = operand.onchange = sync
+    sync()
+    const row = el('div', '', 'definition')
+    row.append(
+      field(l.columnName, column),
+      field(l.checkOperator, operator),
+      field(l.compareWith, operand),
+      valueField,
+      otherField,
+    )
+    if (removable)
+      row.append(
+        button(l.removeCondition, () => {
+          rows.delete(row)
+          row.remove()
+          joinField.hidden = rows.size < 2
+          more.focus()
+        }),
+      )
+    rows.set(row, () => ({
+      column: column.value,
+      operator: operator.value,
+      operand: operand.value as Condition['operand'],
+      value: operand.value === 'column' ? other.value : value.value,
+    }))
+    list.append(row)
+    joinField.hidden = rows.size < 2
+    return column
+  }
+  const more = button(l.addCondition, () => add(true).focus())
+  add(false)
+  body.append(list, joinField, more, el('p', l.checkNull, 'null'))
+  return () => {
+    const [first, ...rest] = Array.from(rows.values(), (read) => read())
+    return { ...first, more: rest, join: join.value }
+  }
+}
+
 function constraintForm(
+  config: Context['config'],
   l: Messages,
   body: HTMLElement,
   db: Generator,
   catalog: Catalog,
   existing: { names: string[]; hasKey: boolean; current: Table },
+  plan: Plan,
 ) {
   const kind = select(['UNIQUE', 'PRIMARY KEY', 'FOREIGN KEY', 'CHECK'], l.constraintType)
   kind.options[1].disabled = existing.hasKey
@@ -110,15 +189,43 @@ function constraintForm(
         list.textContent = reason instanceof Error ? reason.message : l.loadFailed
     }
   }
-  const condition = el('div')
-  const column = select(existing.names, l.columnName)
-  const operator = select(comparisons, l.checkOperator)
-  const value = input(l.checkValue)
-  condition.append(
-    field(l.columnName, column),
-    field(l.checkOperator, operator),
-    field(l.checkValue, value),
+  const onDelete = select(db.referentialActions, l.onDelete)
+  const onUpdate = select(db.referentialActions, l.onUpdate)
+  const cascade = el('p', l.cascadeNote, 'null')
+  const assigned = el('p', l.setNote, 'null')
+  const unread = el('p', '', 'null')
+  foreign.append(
+    field(l.onDelete, onDelete),
+    field(l.onUpdate, onUpdate),
+    cascade,
+    assigned,
+    unread,
   )
+  // What the local columns allow is only read once an action depends on it.
+  let facts: ColumnFact[] | undefined
+  let reading = false
+  const readFacts = () => constraintDialect(config).facts(existing.current, catalog.read)
+  async function loadFacts() {
+    if (reading) return
+    reading = true
+    unread.textContent = ''
+    try {
+      facts = await readFacts()
+    } catch (reason) {
+      unread.textContent = reason instanceof Error ? reason.message : l.columnUnreadable
+    }
+    reading = false
+  }
+  function syncActions() {
+    const chosen = [onDelete.value, onUpdate.value]
+    cascade.hidden = !chosen.includes('CASCADE')
+    assigned.hidden = !chosen.some((action) => action.startsWith('SET'))
+    if (!facts && needsFacts(onDelete.value, onUpdate.value)) void loadFacts()
+  }
+  onDelete.onchange = onUpdate.onchange = syncActions
+  syncActions()
+  const condition = el('div')
+  const checked = checkForm(l, condition, existing.names)
   function sync() {
     local.hidden = kind.value === 'CHECK'
     foreign.hidden = kind.value !== 'FOREIGN KEY'
@@ -131,21 +238,36 @@ function constraintForm(
     const type = kind.value
     switch (type) {
       case 'CHECK':
-        return db.constraint(t, existing, {
-          kind: type,
-          column: column.value,
-          operator: operator.value,
-          value: value.value,
-        })
-      case 'FOREIGN KEY':
+        return db.constraint(t, existing, { kind: type, ...checked() })
+      case 'FOREIGN KEY': {
         if (!reference) throw Error(l.chooseSource)
-        return db.constraint(t, existing, {
+        const depends = needsFacts(onDelete.value, onUpdate.value)
+        if (depends && !facts) {
+          const message = unread.textContent || l.loadingColumns
+          void loadFacts()
+          throw Error(message)
+        }
+        const sql = db.constraint(t, existing, {
           kind: type,
           columns,
           reference: catalog.label(reference) === catalog.label(existing.current) ? t : reference,
           available,
           remote,
+          onDelete: onDelete.value,
+          onUpdate: onUpdate.value,
+          facts,
         })
+        if (depends) {
+          const reviewed = JSON.stringify(facts)
+          plan.verify = async () => {
+            const current = await readFacts()
+            if (JSON.stringify(current) === reviewed) return
+            facts = current
+            throw Error(l.tableChanged)
+          }
+        }
+        return sql
+      }
       case 'PRIMARY KEY':
       case 'UNIQUE':
         return db.constraint(t, existing, { kind: type, columns })
@@ -230,7 +352,9 @@ function tableForm(
       'Rename column',
       'Drop column',
       'Create index',
+      'Drop index',
       'Add constraint',
+      'Drop constraint',
       'Rename table',
     ],
     l.change,
@@ -240,7 +364,9 @@ function tableForm(
       l.renameColumn,
       l.dropColumn,
       l.createIndex,
+      l.dropIndex,
       l.addConstraint,
+      l.dropConstraint,
       l.renameTable,
     ],
   )
@@ -253,14 +379,30 @@ function tableForm(
   rename.append(field(l.currentName, from), field(l.newName, to))
   const index = el('div')
   const indexName = input(l.indexName)
-  index.append(field(l.indexName, indexName))
+  const unique = check(l.uniqueIndex, false)
+  index.append(field(l.indexName, indexName), field(l.uniqueIndex, unique))
   const selected = orderedColumns(l, index, existing.names)
   const constraint = el('div')
-  const generateConstraint = constraintForm(l, constraint, db, catalog, existing)
-  const panels = [columns, forms[0].panel, rename, forms[1].panel, index, constraint, el('div')]
+  const generateConstraint = constraintForm(config, l, constraint, db, catalog, existing, plan)
+  const drops = (['index', 'constraint'] as const).map((kind) =>
+    dropForm(config, l, catalog.read, existing.current, plan, kind),
+  )
+  const panels = [
+    columns,
+    forms[0].panel,
+    rename,
+    forms[1].panel,
+    index,
+    drops[0].panel,
+    constraint,
+    drops[1].panel,
+    el('div'),
+  ]
   const panelHost = el('div')
   function syncMode() {
     panelHost.replaceChildren(panels[mode.selectedIndex])
+    // Read when first shown.
+    drops.find((drop) => drop.panel === panels[mode.selectedIndex])?.load()
   }
   mode.onchange = syncMode
   syncMode()
@@ -274,9 +416,13 @@ function tableForm(
       case 'Drop column':
         return forms[1].generate(t)
       case 'Create index':
-        return db.createIndex(t, indexName.value, existing.names, selected)
+        return db.createIndex(t, indexName.value, existing.names, selected, unique.checked)
+      case 'Drop index':
+        return drops[0].generate(t)
       case 'Add constraint':
         return generateConstraint(t)
+      case 'Drop constraint':
+        return drops[1].generate(t)
       case 'Rename table':
         return ''
       default:
@@ -516,6 +662,7 @@ export function editSchema(
     const renamed = action === 'alterTable' && current && current.name !== target.name
     plan.warnings.length = 0
     plan.verify = undefined
+    plan.acknowledge = undefined
     try {
       if (renamed) statements.push(db.renameTable(current, target.name))
       if (targets) statements.push(...targets.map(generate))
@@ -564,6 +711,7 @@ export function editSchema(
         let completed = 0
         try {
           await plan.verify?.()
+          if ('read' in catalog) await db.checkText(statements, catalog.read)
           for (const sql of statements) {
             if (ctx.signal.aborted) return
             await ctx.state.change(ctx.signal, () => ctx.send({ type: 'query', sql }))
@@ -611,7 +759,7 @@ export function editSchema(
     actions.replaceChildren(cancel, confirm, ...(targets ? [] : [back]))
     const lossy = destructive || plan.warnings.length > 0
     if (view || lossy) {
-      const caption = lossy ? l.acceptLoss : l.acknowledge
+      const caption = plan.acknowledge ?? (lossy ? l.acceptLoss : l.acknowledge)
       const ack = check(caption, false)
       confirm.disabled = true
       ack.onchange = () => {

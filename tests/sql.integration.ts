@@ -6,6 +6,8 @@ import { expect, test } from '@playwright/test'
 import mysql from 'mysql2/promise'
 import pg from 'pg'
 import { columnDialect } from '../src/dialects/column'
+import { constraintDialect, type DropKind } from '../src/dialects/constraint'
+import { schemaDialect } from '../src/dialects/schema'
 import { dialect } from '../src/dialects/sql'
 import { catalogSection } from '../src/dialects/structure'
 import { preloadedColumns, preloadStatement } from '../src/features/preload'
@@ -1047,5 +1049,508 @@ test('postgresql names or refuses everything a column change would lose', async 
     expect((await column('spelled', 'c')).collation).toBeUndefined()
     const empty = await change('spelled', 'c', { default: 'set', value: '' })
     expect(empty.state.fallback).toBe("''::character varying")
+  })
+})
+
+for (const engine of ['mysql', 'mariadb'] as const) {
+  test(`${engine} adds and drops indexes and constraints exactly`, async () => {
+    test.setTimeout(180000)
+    await database(engine, async (query) => {
+      const db = schemaDialect({ dialect: engine })
+      const objects = constraintDialect({ dialect: engine })
+      const at = (name: string) => ({ schema: 'fixture', name })
+      const read = async (statement: Statement) => (await query(statement)).rows as unknown[][]
+      const run = async (...list: string[]) => {
+        for (const sql of list) await query({ sql })
+      }
+      const definition = async (name: string) =>
+        String((await read({ sql: `SHOW CREATE TABLE \`${name}\`` }))[0][1])
+      const item = async (table: string, kind: DropKind, name: string, type?: string) => {
+        const list = await objects.list(at(table), kind, read)
+        const found = list.find((o) => o.name === name && (!type || o.kind === type))
+        if (!found) throw Error(`Missing ${name}`)
+        return found
+      }
+      const drop = async (table: string, kind: DropKind, name: string, type?: string) => {
+        const sql = objects.drop(at(table), kind, await item(table, kind, name, type))
+        await query({ sql })
+        return sql
+      }
+      await run(
+        'CREATE TABLE parent (id INT PRIMARY KEY, code INT NOT NULL, UNIQUE KEY code (code))',
+        'CREATE TABLE child (id INT, pid INT, req INT NOT NULL DEFAULT 1, label VARCHAR(40), low INT, high INT, made INT GENERATED ALWAYS AS (low + 1) STORED)',
+      )
+      const names = ['id', 'pid', 'req', 'label', 'low', 'high', 'made']
+      const existing = { names, hasKey: false }
+      const bare = await definition('child')
+
+      // A unique index refuses duplicates, and dropping it restores the definition.
+      const unique = db.createIndex(at('child'), 'by_label', names, ['label', 'id'], true)
+      expect(unique).toBe('CREATE UNIQUE INDEX `by_label` ON `fixture`.`child` (`label`, `id`)')
+      await run(unique, "INSERT INTO child (id, label) VALUES (1, 'a')")
+      await expect(run("INSERT INTO child (id, label) VALUES (1, 'a')")).rejects.toThrow()
+      expect(await item('child', 'index', 'by_label')).toMatchObject({ kind: 'UNIQUE' })
+      expect(await drop('child', 'index', 'by_label')).toBe(
+        'ALTER TABLE `fixture`.`child` DROP INDEX `by_label`',
+      )
+      expect(await definition('child')).toBe(bare)
+      await run('DELETE FROM child')
+
+      // Referential actions, checked against what the server stores.
+      const facts = await objects.facts(at('child'), read)
+      expect(facts.find((c) => c.name === 'req')).toMatchObject({
+        nullable: false,
+        defaulted: true,
+      })
+      expect(facts.find((c) => c.name === 'made')).toMatchObject({ generated: true })
+      expect(db.referentialActions).not.toContain('SET DEFAULT')
+      const reference = (column: string, onDelete: string, onUpdate: string) =>
+        db.constraint(at('child'), existing, {
+          kind: 'FOREIGN KEY',
+          columns: [column],
+          reference: at('parent'),
+          available: ['id', 'code'],
+          remote: ['id'],
+          onDelete,
+          onUpdate,
+          facts,
+        })
+      expect(() => reference('req', 'SET NULL', 'NO ACTION')).toThrow('NOT NULL')
+      expect(() => reference('made', 'NO ACTION', 'CASCADE')).toThrow('generated')
+      // The server alone knows the columns a generated one reads.
+      await run('ALTER TABLE child ADD KEY low_key (low)')
+      await expect(run(reference('low', 'NO ACTION', 'SET NULL'))).rejects.toThrow()
+      await run('ALTER TABLE child DROP INDEX low_key')
+      await run('ALTER TABLE child ADD KEY pid_key (pid)')
+      const indexed = await definition('child')
+      for (const [onDelete, onUpdate] of [
+        ['CASCADE', 'SET NULL'],
+        ['SET NULL', 'CASCADE'],
+        ['RESTRICT', 'RESTRICT'],
+        ['NO ACTION', 'NO ACTION'],
+      ]) {
+        const sql = reference('pid', onDelete, onUpdate)
+        await run(sql)
+        const stored = await definition('child')
+        // MariaDB leaves RESTRICT, its own default, out.
+        for (const [verb, action] of [
+          ['ON DELETE', onDelete],
+          ['ON UPDATE', onUpdate],
+        ])
+          if (action !== 'NO ACTION' && !(engine === 'mariadb' && action === 'RESTRICT'))
+            expect(stored).toContain(`${verb} ${action}`)
+        const [key] = await objects.list(at('child'), 'constraint', read)
+        expect(key.kind).toBe('FOREIGN KEY')
+        expect(await drop('child', 'constraint', key.name)).toBe(
+          `ALTER TABLE \`fixture\`.\`child\` DROP FOREIGN KEY \`${key.name}\``,
+        )
+        // The index stays.
+        expect((await definition('child')).replace(/ AUTO_INCREMENT=\d+/, '')).toBe(indexed)
+      }
+      await run('ALTER TABLE child DROP INDEX pid_key')
+
+      // CHECK combinations. NULL passes.
+      const check = db.constraint(at('child'), existing, {
+        kind: 'CHECK',
+        column: 'low',
+        operator: '<',
+        operand: 'column',
+        value: 'high',
+        more: [{ column: 'label', operator: '=', operand: 'text', value: "O'Brien Győr" }],
+        join: 'OR',
+      })
+      expect(check).toBe(
+        "ALTER TABLE `fixture`.`child` ADD CHECK (`low` < `high` OR `label` = 'O''Brien Győr')",
+      )
+      await run(check, 'INSERT INTO child (low, high) VALUES (1, 2)')
+      await run("INSERT INTO child (low, high, label) VALUES (3, 2, 'O''Brien Győr')")
+      await run('INSERT INTO child (low, label) VALUES (NULL, NULL)')
+      await expect(run("INSERT INTO child (low, high, label) VALUES (3, 2, 'x')")).rejects.toThrow()
+      const [added] = await objects.list(at('child'), 'constraint', read)
+      expect(added).toMatchObject({ kind: 'CHECK' })
+      expect(added.definition).toContain('Győr')
+      expect(await drop('child', 'constraint', added.name)).toBe(
+        `ALTER TABLE \`fixture\`.\`child\` DROP ${engine === 'mysql' ? 'CHECK' : 'CONSTRAINT'} \`${added.name}\``,
+      )
+      expect(await definition('child')).toBe(bare)
+      const nulls = db.constraint(at('child'), existing, {
+        kind: 'CHECK',
+        column: 'id',
+        operator: 'IS NOT NULL',
+        value: '',
+        more: [{ column: 'req', operator: '>', value: '-1.5' }],
+      })
+      await run('DELETE FROM child', nulls)
+      await expect(run('INSERT INTO child (id) VALUES (NULL)')).rejects.toThrow()
+
+      // Column checks have no name of their own and are not offered.
+      await run(
+        'CREATE TABLE checked (n INT CHECK (n > 0), m INT, CONSTRAINT `Od``d` CHECK (m > 0))',
+      )
+      const offered = (await objects.list(at('checked'), 'constraint', read)).map((o) => o.name)
+      expect(offered).toContain('Od`d')
+      expect(offered).toHaveLength(engine === 'mariadb' ? 1 : 2)
+
+      // Names shared between kinds, and tables that differ only by case.
+      if (engine === 'mysql') {
+        await run(
+          'CREATE TABLE shared (a INT, b INT, UNIQUE KEY x (a), CONSTRAINT x CHECK (b > 0))',
+        )
+        expect(await drop('shared', 'constraint', 'x', 'CHECK')).toContain('DROP CHECK `x`')
+        expect(await drop('shared', 'constraint', 'x', 'UNIQUE')).toContain('DROP INDEX `x`')
+        expect(await definition('shared')).not.toContain('`x`')
+      } else {
+        await run('CREATE TABLE shared (a INT, b INT, CONSTRAINT x CHECK (b > 0))')
+        await expect(run('ALTER TABLE shared ADD UNIQUE KEY X (a)')).rejects.toThrow()
+        await run('ALTER TABLE shared ADD KEY x (a)')
+        const key = await definition('shared')
+        await drop('shared', 'constraint', 'x', 'CHECK')
+        expect(await definition('shared')).toBe(
+          key.replace(/,\n {2}CONSTRAINT `x` CHECK \([^\n]*\)/, ''),
+        )
+      }
+      await run(
+        'CREATE TABLE `Twin` (a INT, UNIQUE KEY k (a))',
+        'CREATE TABLE twin (a INT, UNIQUE KEY k (a))',
+        'CREATE TABLE twin_child (a INT, FOREIGN KEY (a) REFERENCES `Twin` (a))',
+      )
+      expect((await item('Twin', 'index', 'k')).references).toContain('twin_child')
+      expect((await item('twin', 'index', 'k')).references).toBeUndefined()
+
+      // Without a primary key, InnoDB keys the rows on the first NOT NULL unique key.
+      await run(
+        'CREATE TABLE stand (a INT, b INT NOT NULL, c INT NOT NULL, UNIQUE KEY ua (a), UNIQUE KEY ub (b), UNIQUE KEY uc (c))',
+      )
+      const stand = await objects.list(at('stand'), 'index', read)
+      expect(stand.filter((o) => o.standIn).map((o) => o.name)).toEqual(['ub'])
+      expect(
+        (
+          await read({
+            sql: "SELECT column_name FROM information_schema.columns WHERE table_name='stand' AND column_key='PRI'",
+          })
+        ).flat(),
+      ).toEqual(['b'])
+
+      // A descending key stands in just as well.
+      await run(
+        'CREATE TABLE downward (a INT NOT NULL, c INT NOT NULL, UNIQUE KEY k1 (a DESC), UNIQUE KEY k2 (c))',
+      )
+      const downward = await objects.list(at('downward'), 'index', read)
+      expect(downward.filter((o) => o.standIn).map((o) => o.name)).toEqual(['k1'])
+      expect(
+        (
+          await read({
+            sql: "SELECT column_name FROM information_schema.columns WHERE table_name='downward' AND column_key='PRI'",
+          })
+        ).flat(),
+      ).toEqual(['a'])
+
+      // A client character set that cannot carry the text alters it without an error.
+      await run('CREATE TABLE typed (t VARCHAR(40) CHARACTER SET utf8mb4)')
+      const typed = { names: ['t'], hasKey: false }
+      const literals = [
+        db.constraint(at('typed'), typed, {
+          kind: 'CHECK',
+          column: 't',
+          operator: '<>',
+          operand: 'text',
+          value: 'Győr',
+        }),
+        db.columns(
+          at('typed'),
+          [
+            {
+              name: 'd',
+              type: 'VARCHAR(255)',
+              defaultValue: 'Győr',
+              nullable: true,
+              primary: false,
+            },
+          ],
+          typed,
+        ),
+      ]
+      await db.checkText(literals, read)
+      await run('SET NAMES latin1')
+      for (const sql of literals) await expect(db.checkText([sql], read)).rejects.toThrow('latin1')
+      // What the refusal prevents.
+      await run(...literals)
+      await run('SET NAMES utf8mb4')
+      const altered = await definition('typed')
+      expect(altered).toContain('Gy?r')
+      expect(altered).not.toContain('Győr')
+
+      // AUTO_INCREMENT needs a key, and the server refuses to take the last one.
+      await run('CREATE TABLE numbered (id INT AUTO_INCREMENT PRIMARY KEY, a INT)')
+      const numbered = await definition('numbered')
+      await expect(drop('numbered', 'constraint', 'PRIMARY')).rejects.toThrow()
+      expect(await definition('numbered')).toBe(numbered)
+      await run('ALTER TABLE numbered ADD KEY other (id)')
+      expect(await drop('numbered', 'index', 'PRIMARY')).toBe(
+        'ALTER TABLE `fixture`.`numbered` DROP PRIMARY KEY',
+      )
+      expect(await definition('numbered')).not.toContain('PRIMARY KEY')
+
+      // A key that a foreign key needs stays, unless another index can take over.
+      await run(
+        'CREATE TABLE keyed (id INT, b INT, UNIQUE KEY one (id))',
+        'CREATE TABLE keyed_child (i INT, CONSTRAINT uses_one FOREIGN KEY (i) REFERENCES keyed (id))',
+      )
+      const keyed = await definition('keyed')
+      const one = await item('keyed', 'constraint', 'one')
+      expect(one.references).toBe('uses_one (keyed_child)')
+      await expect(run(objects.drop(at('keyed'), 'constraint', one))).rejects.toThrow()
+      expect(await definition('keyed')).toBe(keyed)
+      await run('ALTER TABLE keyed ADD UNIQUE KEY two (id, b)')
+      // MariaDB moves the foreign key to the other index, which is why the review names it.
+      const move = run(objects.drop(at('keyed'), 'constraint', one))
+      if (engine === 'mariadb') await move
+      else await expect(move).rejects.toThrow()
+    })
+  })
+}
+
+test('postgresql adds and drops indexes and constraints exactly', async () => {
+  test.setTimeout(180000)
+  await database('postgresql', async (query) => {
+    const db = schemaDialect({ dialect: 'postgresql' })
+    const objects = constraintDialect({ dialect: 'postgresql' })
+    const at = (name: string) => ({ schema: 'public', name })
+    const read = async (statement: Statement) => (await query(statement)).rows as unknown[][]
+    const run = async (...list: string[]) => {
+      for (const sql of list) await query({ sql })
+    }
+    const definition = async (name: string) => [
+      await read({
+        sql: `SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='${name}'::regclass ORDER BY 1`,
+      }),
+      await read({
+        sql: `SELECT indexdef FROM pg_indexes WHERE tablename='${name}' ORDER BY 1`,
+      }),
+    ]
+    const item = async (table: string, kind: DropKind, name: string) => {
+      const found = (await objects.list(at(table), kind, read)).find((o) => o.name === name)
+      if (!found) throw Error(`Missing ${name}`)
+      return found
+    }
+    const drop = async (table: string, kind: DropKind, name: string) => {
+      const sql = objects.drop(at(table), kind, await item(table, kind, name))
+      await query({ sql })
+      return sql
+    }
+    await run(
+      'CREATE TABLE parent (id INTEGER PRIMARY KEY, code INTEGER NOT NULL)',
+      'CREATE TABLE child (id INTEGER, pid INTEGER, req INTEGER NOT NULL DEFAULT 1, label TEXT, low INTEGER, high INTEGER, made INTEGER GENERATED ALWAYS AS (pid + 1) STORED)',
+    )
+    const names = ['id', 'pid', 'req', 'label', 'low', 'high', 'made']
+    const existing = { names, hasKey: false }
+    const bare = await definition('child')
+    const unique = db.createIndex(at('child'), 'by_label', names, ['label', 'id'], true)
+    expect(unique).toBe('CREATE UNIQUE INDEX "by_label" ON "public"."child" ("label", "id")')
+    await run(unique, "INSERT INTO child (id, label) VALUES (1, 'a')")
+    await expect(run("INSERT INTO child (id, label) VALUES (1, 'a')")).rejects.toThrow()
+    expect(await drop('child', 'index', 'by_label')).toBe('DROP INDEX "public"."by_label"')
+    expect(await definition('child')).toEqual(bare)
+    await run('DELETE FROM child')
+
+    const facts = await objects.facts(at('child'), read)
+    const reference = (column: string, onDelete: string, onUpdate: string) =>
+      db.constraint(at('child'), existing, {
+        kind: 'FOREIGN KEY',
+        columns: [column],
+        reference: at('parent'),
+        available: ['id', 'code'],
+        remote: ['id'],
+        onDelete,
+        onUpdate,
+        facts,
+      })
+    expect(() => reference('req', 'NO ACTION', 'SET NULL')).toThrow('NOT NULL')
+    expect(() => reference('made', 'SET NULL', 'NO ACTION')).toThrow('generated')
+    await run(reference('made', 'CASCADE', 'RESTRICT'))
+    await drop('child', 'constraint', 'child_made_fkey')
+    for (const [column, onDelete, onUpdate] of [
+      ['pid', 'CASCADE', 'SET NULL'],
+      ['pid', 'SET NULL', 'CASCADE'],
+      ['req', 'SET DEFAULT', 'RESTRICT'],
+      ['pid', 'NO ACTION', 'NO ACTION'],
+    ]) {
+      await run(reference(column, onDelete, onUpdate))
+      const key = await item('child', 'constraint', `child_${column}_fkey`)
+      for (const [verb, action] of [
+        ['ON DELETE', onDelete],
+        ['ON UPDATE', onUpdate],
+      ])
+        if (action !== 'NO ACTION') expect(key.definition).toContain(`${verb} ${action}`)
+        else expect(key.definition).not.toContain(verb)
+      expect(await drop('child', 'constraint', key.name)).toBe(
+        `ALTER TABLE "public"."child" DROP CONSTRAINT "${key.name}"`,
+      )
+      expect(await definition('child')).toEqual(bare)
+    }
+
+    const check = db.constraint(at('child'), existing, {
+      kind: 'CHECK',
+      column: 'low',
+      operator: '<',
+      operand: 'column',
+      value: 'high',
+      more: [
+        { column: 'label', operator: '=', operand: 'text', value: "O'Brien 👍" },
+        { column: 'id', operator: 'IS NULL', value: '' },
+      ],
+      join: 'OR',
+    })
+    await run(check, 'INSERT INTO child (id, low, high) VALUES (1, 1, 2)')
+    await run("INSERT INTO child (id, low, high, label) VALUES (1, 3, 2, 'O''Brien 👍')")
+    await run('INSERT INTO child (id) VALUES (1)')
+    await expect(
+      run("INSERT INTO child (id, low, high, label) VALUES (1, 3, 2, 'x')"),
+    ).rejects.toThrow()
+    const [added] = await objects.list(at('child'), 'constraint', read)
+    await drop('child', 'constraint', added.name)
+    expect(await definition('child')).toEqual(bare)
+
+    // Indexes of constraints go through the constraint, and dependents stop the drop.
+    await run(
+      'CREATE TABLE keyed (id INTEGER PRIMARY KEY, a INTEGER, b INTEGER, CONSTRAINT once UNIQUE (a), CONSTRAINT apart EXCLUDE (b WITH =))',
+      'CREATE TABLE keyed_child (i INTEGER REFERENCES keyed (id), a INTEGER REFERENCES keyed (a))',
+    )
+    const before = await definition('keyed')
+    for (const name of ['keyed_pkey', 'once', 'apart'])
+      expect(() =>
+        objects.drop(at('keyed'), 'index', {
+          kind: 'INDEX',
+          name,
+          definition: '',
+          owner: name,
+        }),
+      ).toThrow('constraint')
+    await expect(drop('keyed', 'index', 'once')).rejects.toThrow('constraint once')
+    for (const name of ['keyed_pkey', 'once'])
+      await expect(drop('keyed', 'constraint', name)).rejects.toThrow('depend')
+    expect(await definition('keyed')).toEqual(before)
+    expect((await item('keyed', 'constraint', 'apart')).kind).toBe('EXCLUDE')
+    await drop('keyed', 'constraint', 'apart')
+    await run('DROP TABLE keyed_child')
+    await run(
+      'ALTER TABLE keyed ALTER a SET NOT NULL',
+      'ALTER TABLE keyed CLUSTER ON once',
+      'ALTER TABLE keyed REPLICA IDENTITY USING INDEX once',
+    )
+    expect(await item('keyed', 'constraint', 'once')).toMatchObject({
+      clustered: true,
+      replica: true,
+    })
+    expect((await item('keyed', 'constraint', 'keyed_pkey')).replica).toBe(false)
+    await run(
+      'ALTER TABLE keyed REPLICA IDENTITY DEFAULT',
+      'CREATE PUBLICATION sent FOR TABLE keyed',
+    )
+    expect((await item('keyed', 'constraint', 'keyed_pkey')).replica).toBe(true)
+    await run('DROP PUBLICATION sent')
+    await drop('keyed', 'constraint', 'once')
+    await drop('keyed', 'constraint', 'keyed_pkey')
+    expect(await definition('keyed')).toEqual([[], []])
+
+    // Partitions and child tables.
+    await run(
+      'CREATE TABLE parted (region INTEGER, n INTEGER, CONSTRAINT positive CHECK (n > 0), CONSTRAINT parted_key UNIQUE (region, n)) PARTITION BY LIST (region)',
+      'CREATE TABLE parted_one PARTITION OF parted FOR VALUES IN (1)',
+      'CREATE INDEX parted_n ON parted (n)',
+      'CREATE TABLE base (a INTEGER, CONSTRAINT base_check CHECK (a > 0))',
+      'CREATE TABLE derived () INHERITS (base)',
+    )
+    expect((await item('parted', 'constraint', 'positive')).also).toBe('parted_one')
+    expect((await item('parted', 'constraint', 'parted_key')).also).toBe('parted_one')
+    expect((await item('parted', 'index', 'parted_n')).also).toContain('parted_one')
+    expect((await item('base', 'constraint', 'base_check')).also).toBe('derived')
+    for (const [table, kind] of [
+      ['parted_one', 'constraint'],
+      ['parted_one', 'index'],
+      ['derived', 'constraint'],
+    ] as const)
+      for (const inherited of await objects.list(at(table), kind, read)) {
+        if (inherited.owner) continue
+        expect(() => objects.drop(at(table), kind, inherited)).toThrow('inherited')
+      }
+    await drop('parted', 'constraint', 'positive')
+    await drop('parted', 'constraint', 'parted_key')
+    await drop('parted', 'index', 'parted_n')
+    await drop('base', 'constraint', 'base_check')
+    for (const name of ['parted', 'parted_one', 'base', 'derived'])
+      expect(await definition(name)).toEqual([[], []])
+
+    // Partitions count towards the warnings, and publications list them by default.
+    const flags = async (table: string, kind: DropKind, name: string) => {
+      const { replica, clustered } = await item(table, kind, name)
+      return { replica, clustered }
+    }
+    const none = { replica: false, clustered: false }
+    await run(
+      'CREATE TABLE ranged (id INTEGER PRIMARY KEY, v INTEGER) PARTITION BY RANGE (id)',
+      'CREATE TABLE ranged_one PARTITION OF ranged FOR VALUES FROM (0) TO (10)',
+      'INSERT INTO ranged VALUES (1, 1)',
+      'CREATE TABLE unsent (id INTEGER PRIMARY KEY)',
+    )
+    expect(await flags('ranged', 'constraint', 'ranged_pkey')).toEqual(none)
+    for (const root of [false, true]) {
+      await run(
+        `CREATE PUBLICATION sent FOR TABLE ranged WITH (publish_via_partition_root=${root})`,
+      )
+      expect(await flags('ranged', 'constraint', 'ranged_pkey')).toEqual({
+        replica: true,
+        clustered: false,
+      })
+      expect(await flags('unsent', 'constraint', 'unsent_pkey')).toEqual(none)
+      if (!root) await run('DROP PUBLICATION sent')
+    }
+    // The root's own identity says nothing about the partitions'.
+    await run('ALTER TABLE ranged REPLICA IDENTITY FULL')
+    expect((await flags('ranged', 'constraint', 'ranged_pkey')).replica).toBe(true)
+    await run('UPDATE ranged SET v = 2')
+    await drop('ranged', 'constraint', 'ranged_pkey')
+    await expect(run('UPDATE ranged SET v = 3')).rejects.toThrow('replica identity')
+    await run('DROP PUBLICATION sent')
+
+    await run(
+      'CREATE TABLE leafed (id INTEGER NOT NULL, n INTEGER NOT NULL, CONSTRAINT leafed_key UNIQUE (id)) PARTITION BY RANGE (id)',
+      'CREATE TABLE leafed_one PARTITION OF leafed FOR VALUES FROM (0) TO (10)',
+      'CREATE UNIQUE INDEX leafed_n ON leafed (id, n)',
+    )
+    const leaf = async (column: string) =>
+      String(
+        (
+          await read({
+            sql: `SELECT indexrelid::regclass::text FROM pg_index WHERE indrelid='leafed_one'::regclass AND pg_get_indexdef(indexrelid) LIKE '%(${column})'`,
+          })
+        )[0][0],
+      )
+    for (const [kind, name, column] of [
+      ['constraint', 'leafed_key', 'id'],
+      ['index', 'leafed_n', 'id, n'],
+    ] as const) {
+      expect(await flags('leafed', kind, name)).toEqual(none)
+      const used = await leaf(column)
+      await run(`ALTER TABLE leafed_one REPLICA IDENTITY USING INDEX ${used}`)
+      expect(await flags('leafed', kind, name)).toEqual({ replica: true, clustered: false })
+      await run(
+        'ALTER TABLE leafed_one REPLICA IDENTITY DEFAULT',
+        `ALTER TABLE leafed_one CLUSTER ON ${used}`,
+      )
+      expect(await flags('leafed', kind, name)).toEqual({ replica: false, clustered: true })
+      await run('ALTER TABLE leafed_one SET WITHOUT CLUSTER')
+    }
+
+    // A foreign key into a partitioned table is listed once.
+    await run(
+      'CREATE TABLE wide (id INTEGER PRIMARY KEY) PARTITION BY RANGE (id)',
+      'CREATE TABLE wide_one PARTITION OF wide FOR VALUES FROM (0) TO (10)',
+      'CREATE TABLE wide_two PARTITION OF wide FOR VALUES FROM (10) TO (20)',
+      'CREATE TABLE points (w INTEGER REFERENCES wide)',
+    )
+    expect(await objects.list(at('points'), 'constraint', read)).toHaveLength(1)
+    await drop('points', 'constraint', 'points_w_fkey')
+    expect(await definition('points')).toEqual([[], []])
   })
 })

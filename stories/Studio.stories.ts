@@ -597,6 +597,27 @@ function columnEditor(change: 'Change column' | 'Drop column', column: string): 
 export const ChangeColumn = columnEditor('Change column', 'name')
 export const DropColumn = columnEditor('Drop column', 'owner')
 
+export const DropConstraint: Story = {
+  args: { extended: true },
+  async play(context) {
+    await IndexEditor.play?.(context)
+    const root = context.canvasElement.querySelector('parker-studio')?.shadowRoot
+    const choose = (label: string, index: number) => {
+      const list = root?.querySelector<HTMLSelectElement>(`dialog select[aria-label="${label}"]`)
+      if (!list) throw Error('Missing editor')
+      list.selectedIndex = index
+      list.dispatchEvent(new Event('change'))
+    }
+    // The order of the Change list: Drop constraint follows Add constraint.
+    choose('Change', 7)
+    await waitFor(() => {
+      if (!root?.querySelector('dialog select[aria-label="Constraint to drop"] option'))
+        throw Error('Waiting for constraints')
+    })
+    choose('Constraint to drop', 1)
+  },
+}
+
 export const Snippets: Story = {
   async play({ canvasElement }) {
     const studio = canvasElement.querySelector('parker-studio')
