@@ -30,25 +30,25 @@ Parker runs in the browser as a custom element, `<parker-studio>`. Your applicat
 
 ## Features
 
-| Area             | What you can do                                                                                                                                                                             |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Browse**       | Filter, sort and page on the server. Reorder or hide columns, preview related rows and show an optional total row count.                                                                    |
-| **Edit**         | Edit cells inline or in a typed record form. Stage several changes, paste from a spreadsheet, then save or discard. Updates and deletes require a complete primary key.                     |
-| **Query**        | Run a selection or the whole editor, format SQL, use `EXPLAIN` and switch between grid and JSON results. Organize [snippets](docs/integration.md#snippets) in folders and import SQL files. |
-| **Schema**       | Create and rename tables, add columns, indexes and constraints, and define views. [Review the generated SQL](docs/integration.md#visual-schema-editor) before confirming.                   |
-| **Import**       | Load CSV into an existing table or [create a table from a CSV file](docs/integration.md#create-from-csv).                                                                                   |
-| **Export**       | Save a selection, the current page or the filtered table as CSV, JSON or XLSX. [Stream large CSV and JSON files](docs/integration.md#streaming-exports) to disk or to your own stream.      |
-| **Explore keys** | Scan by pattern and browse prefixes. Inspect strings, hashes, lists, sets, sorted sets and streams. Edit strings, append collection entries, rename keys, manage expiry and run commands.   |
+| Area             | What you can do                                                                                                                                                                                         |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Browse**       | Filter, sort and page on the server. Reorder or hide columns, preview related rows and show an optional total row count.                                                                                |
+| **Edit**         | Edit cells inline or in a typed record form. Stage several changes, paste from a spreadsheet, then save or discard. Updates and deletes require a complete primary key.                                 |
+| **Query**        | Run a selection or the whole editor, format SQL, use `EXPLAIN` and switch between grid and JSON results. Organize [snippets](docs/integration.md#snippets) in folders and import SQL files.             |
+| **Schema**       | Create and rename tables, add columns, indexes and constraints, and define views. [Review the generated SQL](docs/integration.md#visual-schema-editor) before confirming.                               |
+| **Import**       | Load CSV into an existing table or [create a table from a CSV file](docs/integration.md#create-from-csv).                                                                                               |
+| **Export**       | Save a selection, the current page or the filtered table as CSV, JSON or XLSX. [Stream large CSV and JSON files](docs/integration.md#streaming-exports) to disk or to your own stream.                  |
+| **Explore keys** | Scan by pattern and browse prefixes. Inspect strings, hashes, lists, sets, sorted sets and streams. Edit strings, add, edit and delete collection entries, rename keys, manage expiry and run commands. |
 
 The [user guide](docs/usage.md) explains each part of the workspace, including keyboard shortcuts.
 
 ## Database support
 
-| Engine            | Available in the preview                                                                        |
-| ----------------- | ----------------------------------------------------------------------------------------------- |
-| MariaDB and MySQL | Browse tables and views, inspect columns, indexes and relationships, filter, sort and edit rows |
-| PostgreSQL        | The same SQL workspace with schema-qualified names and numbered parameters                      |
-| Redis and Valkey  | Scan keys by pattern, explore prefixes, inspect values and expiry, rename keys and run commands |
+| Engine            | Available in the preview                                                                                 |
+| ----------------- | -------------------------------------------------------------------------------------------------------- |
+| MariaDB and MySQL | Browse tables and views, inspect columns, indexes and relationships, filter, sort and edit rows          |
+| PostgreSQL        | The same SQL workspace with schema-qualified names and numbered parameters                               |
+| Redis and Valkey  | Scan keys by pattern, explore prefixes, inspect and edit values and expiry, rename keys and run commands |
 
 The [integration suites](CONTRIBUTING.md#sql-integration) exercise all five engines in disposable containers with synthetic data.
 
@@ -188,7 +188,7 @@ Install Chromium once with `pnpm exec playwright install chromium`. To use an in
 
 ## Roadmap
 
-Next up are broader visual schema editing and collection editing.
+Next up is broader visual schema editing.
 
 ## Contributing
 

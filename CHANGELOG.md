@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Showed Redis and Valkey hashes, lists, sets, sorted sets and streams as entries in a grid instead of raw JSON, and added editing and deleting them outside read-only mode: hash values, list elements, set members and sorted set members and scores, plus deletion for every type, including stream entries. Open an entry with a double-click or Enter. A change is refused when the entry was modified or removed since it was read. Hosts that restrict commands must also allow `EVAL`, `SREM`, `XDEL` and `LLEN`, along with the commands the scripts run; see the [key commands](https://github.com/tthlaszlo/parker/blob/main/docs/integration.md#key-commands). Translate the new texts with the `entryIndex`, `entryId`, `entryFields`, `entryHint`, `editEntry`, `viewEntry`, `deleteEntry`, `entryGone`, `entryChanged`, `memberExists`, `scriptFailed`, `lossyEntry`, `lineBreaks` and `noEntries` labels.
 - Added keyboard navigation to the data grid, including query results. The cells are now one Tab stop: arrow keys, Home, End, Ctrl/⌘+Home, Ctrl/⌘+End, Page Up and Page Down move between them, and Enter or F2 does what a double-click does. Tab moves to the buttons of the focused cell and Shift+Tab to the row checkbox. **Keyboard shortcuts** lists the keys; translate them with the `moveCell`, `rowEnds`, `pageEnds`, `pageCells` and `editFocused` labels.
 - Fixed the record form opening over cell changes that were staged while it was loading, which lost them on save and left navigation blocked.
 

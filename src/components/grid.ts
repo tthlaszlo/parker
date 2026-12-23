@@ -12,6 +12,8 @@ export function grid(
     preview?: (request: RelatedRow) => HTMLElement
     keys?: string[]
     compact?: boolean
+    /** Initial column widths in pixels, instead of widths based on the names. */
+    widths?: number[]
     sortOrder?: { column: string; desc: boolean }[]
     types?: string[]
     sort?: (i: number) => void
@@ -31,17 +33,19 @@ export function grid(
 ) {
   const view = el('div', '', 'viewport'),
     plane = el('div', '', 'plane'),
-    widths = columns.map((name, i) =>
-      Math.min(
-        320,
-        Math.max(
-          140,
-          46 +
-            (options.references?.[i] ? 20 : 0) +
-            name.length * 8 +
-            (options.types?.[i]?.length ?? 0) * 7,
+    widths = columns.map(
+      (name, i) =>
+        options.widths?.[i] ??
+        Math.min(
+          320,
+          Math.max(
+            140,
+            46 +
+              (options.references?.[i] ? 20 : 0) +
+              name.length * 8 +
+              (options.types?.[i]?.length ?? 0) * 7,
+          ),
         ),
-      ),
     ),
     gutter = 48,
     height = options.compact ? 28 : 36

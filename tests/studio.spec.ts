@@ -159,7 +159,7 @@ test('paginates collection values without fetching other keys', async ({ page })
     })
   })
   await page.getByText('Next batch').click()
-  await expect(page.locator('pre')).toContainText('two')
+  await expect(page.locator('main').getByRole('gridcell')).toHaveText(['b', 'two'])
   await expect(page.getByText('Next batch')).toHaveCount(0)
 })
 

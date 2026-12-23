@@ -1,6 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import type { Page } from '@playwright/test'
 import type { RequestBody, Statement } from '../../src'
+import * as scripts from '../../src/features/key-scripts'
 
 const quote = (name: unknown) => `"${String(name).replaceAll('"', '""')}"`
 
@@ -68,7 +69,72 @@ export function sqlHost(setup: string) {
 
 type Entry = { type: string; value: unknown; ttl: number }
 
-/** Stores a few keys and supports only the commands used by the smoke test. */
+/**
+ * Runs the change scripts of the key browser in JavaScript, recognized by their exact text. The
+ * real scripts run against Redis and Valkey in the key integration suite.
+ */
+function evaluate(keys: Map<string, Entry>, script: string, key: string, args: string[]) {
+  const entry = keys.get(key)
+  const values = (entry?.value ?? []) as string[]
+  const [first, second] = args
+  // Hashes and sorted sets are flat lists of pairs.
+  const pair = () => {
+    for (let i = 0; i < values.length; i += 2) if (values[i] === first) return i
+    return -1
+  }
+  function done() {
+    // A collection without entries is no key.
+    if (!values.length) keys.delete(key)
+    return 'ok'
+  }
+  if (script === scripts.hashSet || script === scripts.hashDelete) {
+    const at = pair()
+    if (at < 0) return 'missing'
+    if (values[at + 1] !== second) return 'changed'
+    if (script === scripts.hashSet) values[at + 1] = args[2]
+    else values.splice(at, 2)
+    return done()
+  }
+  if (script === scripts.listSet || script === scripts.listDelete) {
+    const [, length, element, previous, next] = args
+    const i = Number(first)
+    if (!values.length) return 'missing'
+    if (
+      values.length !== Number(length) ||
+      values[i] !== element ||
+      (i > 0 && values[i - 1] !== previous) ||
+      (i < values.length - 1 && values[i + 1] !== next)
+    )
+      return 'changed'
+    if (script === scripts.listSet) values[i] = args[5]
+    else values.splice(i, 1)
+    return done()
+  }
+  if (script === scripts.setReplace) {
+    if (!values.includes(first)) return 'missing'
+    if (values.includes(second)) return 'exists'
+    values.splice(values.indexOf(first), 1, second)
+    return done()
+  }
+  if (script === scripts.zsetSet || script === scripts.zsetDelete) {
+    const number = (score: string) => Number(score.replace(/inf(inity)?$/i, 'Infinity'))
+    const at = pair()
+    if (at < 0) return 'missing'
+    if (number(values[at + 1]) !== number(second)) return 'changed'
+    if (script === scripts.zsetDelete) values.splice(at, 2)
+    else {
+      const [, , member, score] = args
+      if (member !== first && values.some((value, i) => i % 2 === 0 && value === member))
+        return 'exists'
+      if (Number.isNaN(number(score))) throw Error('ERR value is not a valid float')
+      values.splice(at, 2, member, score)
+    }
+    return done()
+  }
+  throw Error('Unknown script')
+}
+
+/** Stores a few keys and supports only the commands used by the browser tests. */
 export function keyHost(entries: Record<string, Entry>) {
   const keys = new Map(Object.entries(entries))
   function handle(body: RequestBody) {
@@ -85,10 +151,26 @@ export function keyHost(entries: Record<string, Entry>) {
       case 'TTL':
         return entry?.ttl ?? -2
       case 'GET':
-      case 'LRANGE':
-      case 'ZRANGE':
       case 'XRANGE':
         return entry?.value ?? null
+      case 'LRANGE':
+        return (entry?.value as string[] | undefined)?.slice(+value, +options[0] + 1) ?? []
+      case 'ZRANGE':
+        return (entry?.value as string[] | undefined)?.slice(+value * 2, +options[0] * 2 + 2) ?? []
+      case 'LLEN':
+        return (entry?.value as string[] | undefined)?.length ?? 0
+      case 'SREM':
+      case 'XDEL': {
+        const values = (entry?.value ?? []) as (string | [string, string[]])[]
+        const at = values.findIndex((item) => (command === 'SREM' ? item : item[0]) === value)
+        if (at < 0) return 0
+        values.splice(at, 1)
+        if (command === 'SREM' && !values.length) keys.delete(key)
+        return 1
+      }
+      // Here the script text takes the place of the key.
+      case 'EVAL':
+        return evaluate(keys, key, options[0], options.slice(1))
       case 'HSCAN':
       case 'SSCAN':
         return ['0', entry?.value]

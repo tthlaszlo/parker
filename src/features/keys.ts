@@ -1,6 +1,7 @@
 import { bar, button, type Context, dialog, el, explorer, input, loading, show } from '../core/ui'
 import { format, labels } from '../messages'
 import { keyLabels } from '../messages/keys'
+import { type Collection, entryView, parse } from './key-entries'
 export const commands = {
   string: ['GET'],
   list: ['LRANGE', '0', '99'],
@@ -90,7 +91,24 @@ export async function mount(ctx: Context) {
         }),
       )
   }
+  // The batch on screen, which a write reads again unless another key was selected meanwhile.
+  let shown: { key: string; position: string; kind?: string; entries?: number } = {
+    key: '',
+    position: '0',
+  }
+  async function update(key: string) {
+    if (shown.key !== key || ctx.signal.aborted) return
+    const { position } = shown
+    await open(key, position)
+    const { kind, entries } = shown
+    if (shown.key !== key || entries !== 0 || position === '0') return
+    // Index ranges can run out after a deletion. An empty SCAN batch is ordinary.
+    if (kind === 'list' || kind === 'zset')
+      await open(key, String(Math.max(0, Number(position) - 100)))
+    else if (kind === 'stream') await open(key)
+  }
   async function open(key: string, position = '0') {
+    shown = { key, position }
     function editString(draft: string, problem = '') {
       const form = el('div', '', 'stack')
       const box = el('textarea')
@@ -111,28 +129,51 @@ export async function mount(ctx: Context) {
           editString(box.value, error instanceof Error ? error.message : String(error))
           throw error
         }
-        await open(key)
+        await update(key)
       })
     }
     const pending = loading(ctx.i18n)
     main.replaceChildren(pending)
-    const type = String(await cmd('TYPE', key))
+    async function read() {
+      const type = String(await cmd('TYPE', key))
+      if (!Object.hasOwn(commands, type)) return { type }
+      const kind = type as keyof typeof commands
+      const spec = commands[kind]
+      const args = spec.slice(1)
+      if (kind === 'hash' || kind === 'set') args[0] = position
+      if (kind === 'zset') {
+        args[0] = position
+        args[1] = String(Number(position) + 99)
+      }
+      // One element more on each side, for comparing neighbors before a change.
+      if (kind === 'list') {
+        args[0] = String(Math.max(0, Number(position) - 1))
+        args[1] = String(Number(position) + 100)
+      }
+      if (kind === 'stream' && position !== '0') args[0] = '(' + position
+      // The length goes first, so that a change in between leads to a conflict, not a write.
+      const length = kind === 'list' && writable ? Number(await cmd('LLEN', key)) : 0
+      const [ttl, value, view] = await Promise.all([
+        cmd('TTL', key),
+        cmd(spec[0], key, ...args),
+        kind === 'string' ? undefined : import('../components/grid'),
+      ])
+      return { type, kind, ttl, value, length, draw: view?.grid }
+    }
+    let result: Awaited<ReturnType<typeof read>>
+    try {
+      result = await read()
+    } catch (error) {
+      // Another view replaced this one, and its loading indicator must stay.
+      if (!main.contains(pending)) return
+      throw error
+    }
     if (!main.contains(pending)) return
-    if (!Object.hasOwn(commands, type)) {
+    const { type, kind, ttl, value, length = 0, draw } = result
+    if (!kind) {
       main.replaceChildren(el('p', format(l.unavailableKey, { type })))
       return
     }
-    const kind = type as keyof typeof commands
-    const spec = commands[kind]
-    const args = spec.slice(1)
-    if (type === 'hash' || type === 'set') args[0] = position
-    if (type === 'list' || type === 'zset') {
-      args[0] = position
-      args[1] = String(Number(position) + 99)
-    }
-    if (type === 'stream' && position !== '0') args[0] = '(' + position
-    const [ttl, value] = await Promise.all([cmd('TTL', key), cmd(spec[0], key, ...args)])
-    if (!main.contains(pending)) return
     const tools = bar(
       el('strong', key),
       el('span', l[kind]),
@@ -147,7 +188,7 @@ export async function mount(ctx: Context) {
             else if (/^[1-9]\d*$/.test(seconds.value)) {
               if (!Number(await cmd('EXPIRE', key, seconds.value))) throw Error(l.keyGone)
             } else throw Error(l.invalidExpiry)
-            await open(key)
+            await update(key)
           })
         }),
         button(l.rename, () => {
@@ -172,7 +213,7 @@ export async function mount(ctx: Context) {
           ),
         ),
       )
-      if (type === 'string') tools.append(button(l.edit, () => editString(show(value))))
+      if (kind === 'string') tools.append(button(l.edit, () => editString(show(value))))
       else
         tools.append(
           button(l.addEntry, () => {
@@ -194,31 +235,51 @@ export async function mount(ctx: Context) {
                 ...(type === 'stream' ? ['*'] : []),
                 ...boxes.map((e) => e.value),
               )
-              await open(key)
+              await update(key)
             })
           }),
         )
     }
-    main.replaceChildren(
-      tools,
-      el('pre', typeof value === 'string' ? value : JSON.stringify(value, null, 2)),
-    )
-    if (type !== 'string') {
-      const next =
-        type === 'set' || type === 'hash'
-          ? String(value[0])
-          : type === 'stream'
-            ? value.length === 100
-              ? String(value.at(-1)[0])
-              : '0'
-            : value.length === (type === 'zset' ? 200 : 100)
-              ? String(Number(position) + 100)
-              : '0'
-      const controls = bar(el('small', format(l.batch, { cursor: position })))
-      if (position !== '0') controls.append(button(l.firstBatch, () => run(() => open(key))))
-      if (next !== '0') controls.append(button(l.nextBatch, () => run(() => open(key, next))))
-      main.append(controls)
+    main.replaceChildren(tools)
+    if (kind === 'string') {
+      main.append(el('pre', typeof value === 'string' ? value : JSON.stringify(value, null, 2)))
+      return
     }
+    const collection: Collection = kind
+    const found = parse(ctx, collection, value, { key, position: Number(position), length })
+    if (found && draw)
+      main.append(
+        ...entryView(ctx, {
+          key,
+          kind: collection,
+          entries: found,
+          draw,
+          reload: () => update(key),
+          async removed() {
+            if (shown.key !== key) return
+            if (String(await cmd('TYPE', key)) !== 'none') return update(key)
+            if (shown.key !== key) return
+            state.delete('key')
+            ctx.refresh()
+          },
+        }),
+      )
+    // An unexpected reply is shown as it is.
+    else main.append(el('pre', JSON.stringify(value, null, 2)))
+    const reply = value as [unknown, ...unknown[]]
+    const next =
+      kind === 'set' || kind === 'hash'
+        ? String(reply[0])
+        : found?.length !== 100
+          ? '0'
+          : kind === 'stream'
+            ? found[99].cells[0]
+            : String(Number(position) + 100)
+    const controls = bar(el('small', format(l.batch, { cursor: position })))
+    if (position !== '0') controls.append(button(l.firstBatch, () => run(() => open(key))))
+    if (next !== '0') controls.append(button(l.nextBatch, () => run(() => open(key, next))))
+    main.append(controls)
+    Object.assign(shown, { kind, entries: found?.length })
   }
   await scan()
   const active = state.get('key') ?? keys[0]

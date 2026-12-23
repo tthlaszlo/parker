@@ -25,6 +25,23 @@ export const keyLabels = {
   member: 'Member',
   score: 'Score',
   entryTitle: 'Add {type} entry',
+  entryIndex: 'Index',
+  entryId: 'ID',
+  entryFields: 'Fields',
+  entryHint: 'Double-click an entry or press Enter to open it.',
+  editEntry: 'Edit {type} entry',
+  viewEntry: '{type} entry',
+  deleteEntry: 'Delete entry?',
+  entryGone: 'The entry or its key no longer exists. Nothing was changed.',
+  entryChanged:
+    'The entry or its list changed since it was read. Nothing was changed. Open the entry again.',
+  memberExists: 'The member already exists. Nothing was changed.',
+  scriptFailed:
+    'The change could not be confirmed: {error}. Changing this entry uses EVAL, which the server must allow.',
+  lossyEntry: 'Binary data in or next to this entry prevents changing it here.',
+  lineBreaks:
+    'This entry has line breaks that the editor cannot keep, so it cannot be edited here.',
+  noEntries: 'No entries in this batch',
   batch: 'Batch · {cursor}',
   firstBatch: 'First batch',
   nextBatch: 'Next batch',

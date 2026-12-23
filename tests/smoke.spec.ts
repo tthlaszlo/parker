@@ -235,7 +235,8 @@ for (const dialect of ['redis', 'valkey'] as const)
     await expect(value).toHaveText('hello')
     for (const kind of ['hash', 'list', 'set', 'stream', 'zset']) {
       await click(page, kind)
-      await expect(value).toContainText(`${kind} value`)
+      await expect(page.locator('main strong')).toHaveText(kind)
+      await expect(page.locator('main').getByRole('grid')).toContainText(`${kind} value`)
     }
     await click(page, 'New string')
     await dialog.getByPlaceholder('Key', { exact: true }).fill('fresh')
