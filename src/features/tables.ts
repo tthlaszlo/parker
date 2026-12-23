@@ -30,7 +30,7 @@ import {
   input,
   loading,
   menu,
-  refocus,
+  returnFocus,
   select,
   show,
 } from '../core/ui'
@@ -533,16 +533,8 @@ export async function mount(workspace: Context) {
             },
             render,
           )
-          returnTo(at)
+          if (at) returnFocus(ctx.root, view, at)
         })
-      }
-      // A repaint may replace the cell that opened a dialog, which then loses the focus to return.
-      function returnTo(at?: string) {
-        if (!at) return
-        const popup = ctx.root.querySelector('dialog[open]')
-        popup?.addEventListener('close', () =>
-          refocus(() => view.querySelector(`[data-at="${at}"]`)),
-        )
       }
       function edit(index: number, at?: string) {
         if (editable && keyed(index)) return openRecord(index, true, at)
@@ -555,7 +547,7 @@ export async function mount(workspace: Context) {
           form.append(row)
         }
         dialog(ctx, l.record, form, () => {}, l.close)
-        returnTo(at)
+        if (at) returnFocus(ctx.root, view, at)
       }
       const actions = bar()
       function selection() {

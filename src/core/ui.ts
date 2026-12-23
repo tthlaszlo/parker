@@ -58,6 +58,12 @@ export function setting(name: string, control: HTMLElement) {
 export function refocus(find: () => HTMLElement | null) {
   if (document.activeElement === document.body) find()?.focus({ preventScroll: true })
 }
+/** Returns focus to a grid cell when the open dialog closes, as a repaint may have replaced the cell. */
+export function returnFocus(root: ParentNode, view: HTMLElement, at: string) {
+  root
+    .querySelector('dialog[open]')
+    ?.addEventListener('close', () => refocus(() => view.querySelector(`[data-at="${at}"]`)))
+}
 export function bar(...children: HTMLElement[]) {
   const e = el('div', '', 'bar')
   e.append(...children)
