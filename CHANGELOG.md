@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added **Copy rows** (TSV, CSV, JSON) and **Download rows** (CSV, JSON, XLSX) to the bar shown for selected rows. `features.export: false` hides both.
+- Redesigned **Settings** as a menu of switches with short descriptions, without **Save** and **Cancel**. Changes apply when it closes. The labels `countRows` and `diskUsage` are shorter, and `countRowsHint`, `diskUsageHint`, `compactHint` and `flatHint` hold the descriptions.
+- Turned **Tools** into a compact menu with icons, without **Cancel** and **Close**. A click elsewhere, Escape or the button closes it.
+- Highlighted the cell under the pointer in the data grid and added buttons to edit it inline and to copy its value. They also appear on keyboard focus. Cells that cannot be edited inline offer only the copy button.
+- Loaded the optional total row count in the background, next to the page range, with `…` while it runs and `?` if it fails. Paging and sorting reuse the result, and changing the filters cancels it. Turn on **Show total row count** under **Settings**; it stays off by default because counting can be slow on large tables.
 - Added the optional `catalogStore` host callbacks, which keep the table list and column details between visits. The sidebar then appears at once and the last table needs one request for its rows, while the catalog is read again and writes wait until it confirms what is shown. Off by default.
 - Opened tables visible in the sidebar with one request for the rows, by reading their columns in the background, at most 25 per request and 100 until the schema is loaded again. Hosts receive this extra read after the first rows and after scrolling or searching; set `features.columnPreload` to `false` to turn it off.
 - Returned from the console with one request for the rows, by keeping the table list of any size and the columns of opened tables in memory. A list still loading keeps loading in the console. Statements that may change the schema load both again, so tables created in the console appear at once. Refresh the schema to pick up changes made outside Parker.

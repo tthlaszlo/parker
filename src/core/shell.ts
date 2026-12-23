@@ -1,6 +1,6 @@
 import { setDiskUsage } from './catalog'
 import { icon, tool } from './icons'
-import { bar, button, type Context, dialog, el, input } from './ui'
+import { bar, button, type Context, dialog, el, input, menu } from './ui'
 
 export function progress(ctx: Pick<Context, 'config' | 'root' | 'i18n'>, kv: boolean) {
   const {
@@ -103,98 +103,117 @@ export function shell(ctx: Context, kv: boolean, consoleMode: boolean, reload: (
   )
   head.classList.add('rail-head')
   const settings = () => {
-    const form = el('div')
     const options = (
-      kv
-        ? []
-        : [
-            ['countRows', l.countRows],
-            ['diskUsage', l.diskUsage],
-            ['compact', l.compact],
-            ['flat', l.flat],
-          ]
-    ).map(([key, title]) => {
+      [
+        ['compact', l.compact, l.compactHint],
+        ['flat', l.flat, l.flatHint],
+        ['countRows', l.countRows, l.countRowsHint],
+        ['diskUsage', l.diskUsage, l.diskUsageHint],
+      ] as const
+    ).map(([key, title, hint]) => {
       const check = input(title)
       check.type = 'checkbox'
+      check.setAttribute('role', 'switch')
       check.checked = state.get(key) === 'true'
-      const row = el('label', title)
-      row.prepend(check)
-      form.append(row)
-      return { key, check }
+      const text = el('span', title, 'grow'),
+        note = el('small', hint),
+        row = el('label')
+      note.id = 'hint-' + key
+      check.setAttribute('aria-describedby', note.id)
+      text.append(note)
+      row.append(text, check)
+      return { key, check, row, initial: check.checked }
     })
-    dialog(
-      ctx,
-      l.settings,
-      form,
+    // Applying redraws the studio, so all changes wait until the menu closes.
+    menu(
+      root,
+      settingsButton,
+      options.map(({ row }) => row),
       () => {
-        for (const { key, check } of options) {
+        const changed = options.filter(({ check, initial }) => check.checked !== initial)
+        if (ctx.signal.aborted || !changed.length) return
+        for (const { key, check } of changed) {
           if (key === 'diskUsage') setDiskUsage(state, check.checked)
           else state.set(key, String(check.checked))
         }
         if (!consoleMode) ctx.refresh()
       },
-      l.save,
-      settingsButton,
     )
   }
   const tools = () => {
-    const list = el('div', '', 'stack')
+    const items: HTMLElement[] = []
+    const close = () => items[0].closest<HTMLElement>('.menu')?.hidePopover()
     const summary = ctx.schemaSummary
     if (summary) {
-      const open = button(l.openSchema, () =>
-        ctx.run(async () => {
-          open.disabled = true
-          try {
-            const text = await summary()
-            if (text === undefined || !list.isConnected || ctx.signal.aborted) return
-            const content = el('div')
-            const copy = button(l.copySchema, () =>
-              ctx.run(async () => {
-                await navigator.clipboard.writeText(text)
-                copy.textContent = l.copied
-              }),
-            )
-            content.append(copy, el('pre', text))
-            list.closest('dialog')?.close()
-            dialog(ctx, l.openSchema, content, () => {}, l.close)
-          } finally {
-            open.disabled = false
-          }
-        }),
-      )
-      list.append(open)
-      const sql = ctx.schemaSql
-      if (sql) {
-        const copy = button(l.schemaSql, () =>
+      const open = tool(
+        'table',
+        l.openSchema,
+        () =>
           ctx.run(async () => {
-            copy.disabled = true
+            open.disabled = true
             try {
-              await sql(list)
+              const text = await summary()
+              if (text === undefined || !open.isConnected || ctx.signal.aborted) return
+              const content = el('div')
+              const copy = button(l.copySchema, () =>
+                ctx.run(async () => {
+                  await navigator.clipboard.writeText(text)
+                  copy.textContent = l.copied
+                }),
+              )
+              content.append(copy, el('pre', text))
+              close()
+              dialog(ctx, l.openSchema, content, () => {}, l.close)
             } finally {
-              copy.disabled = false
+              open.disabled = false
             }
           }),
+        true,
+      )
+      items.push(open)
+      const sql = ctx.schemaSql
+      if (sql) {
+        const copy = tool(
+          'terminal',
+          l.schemaSql,
+          () =>
+            ctx.run(async () => {
+              const list = copy.closest<HTMLElement>('.menu')
+              copy.disabled = true
+              try {
+                if (list) await sql(list)
+              } finally {
+                copy.disabled = false
+              }
+            }),
+          true,
         )
-        list.append(copy)
+        items.push(copy)
       }
     }
-    list.append(
-      button(l.reload, reload),
-      button(l.reset, () =>
-        dialog(
-          ctx,
-          l.reset,
-          el('p', l.confirmReset),
-          () => {
-            state.clear()
-            // Unlike a reload, this may show the host's stored catalog again.
-            ctx.refresh()
-          },
-          l.reset,
-        ),
+    items.push(
+      tool('refresh', l.reload, reload, true),
+      tool(
+        'trash',
+        l.reset,
+        () => {
+          close()
+          dialog(
+            ctx,
+            l.reset,
+            el('p', l.confirmReset),
+            () => {
+              state.clear()
+              // Unlike a reload, this may show the host's stored catalog again.
+              ctx.refresh()
+            },
+            l.reset,
+          )
+        },
+        true,
       ),
     )
-    dialog(ctx, l.tools, list, () => {}, l.close, toolsButton)
+    menu(root, toolsButton, items)
   }
   const shortcuts = () => {
     const list = el('div')

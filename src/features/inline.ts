@@ -86,7 +86,7 @@ export function inline(
       !(target instanceof Element) ||
       controls.contains(target) ||
       menu.contains(target) ||
-      target.closest('dialog')
+      target.closest('dialog, .cell-tools')
     )
       return
     if (
@@ -249,6 +249,15 @@ export function inline(
         try {
           if (kind === 'copy') {
             await navigator.clipboard.writeText(show(value))
+            anchor.animate(
+              {
+                backgroundColor: [
+                  'color-mix(in srgb, var(--accent) 30%, var(--bg))',
+                  'transparent',
+                ],
+              },
+              700,
+            )
             return
           }
           text = await navigator.clipboard.readText()

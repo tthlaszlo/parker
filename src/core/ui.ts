@@ -87,6 +87,33 @@ export function explorer(
   render()
   ctx.side.replaceChildren(el('strong', title), search, list)
 }
+/** Opens a list of actions beside its button. A click elsewhere, Escape or the button closes it. */
+export function menu(
+  root: HTMLElement,
+  anchor: HTMLButtonElement,
+  items: HTMLElement[],
+  closed?: () => void,
+) {
+  // The browser closes an open list after this click.
+  if (anchor.popoverTargetElement?.matches(':popover-open')) return
+  const list = el('div', '', 'menu')
+  list.popover = 'auto'
+  list.setAttribute('role', 'dialog')
+  list.setAttribute('aria-label', anchor.textContent ?? '')
+  list.append(...items)
+  list.addEventListener('toggle', (event) => {
+    if (event.newState !== 'closed') return
+    list.remove()
+    closed?.()
+  })
+  const { left, top, bottom } = anchor.getBoundingClientRect()
+  list.style.left = Math.max(8, Math.min(left, innerWidth - 308)) + 'px'
+  if (top > innerHeight / 2) list.style.bottom = innerHeight - top + 5 + 'px'
+  else list.style.top = bottom + 5 + 'px'
+  root.append(list)
+  // Shown by the browser as part of the same click.
+  anchor.popoverTargetElement = list
+}
 export function dialog(
   ctx: Context,
   title: string,
@@ -156,10 +183,13 @@ export function dialog(
     })
   }
 }
-/** Resolves once no dialog is open, so that a redraw does not change what one acts on. */
+/** The open dialog or menu, which a redraw in the background must not close. */
+export const overlay = (root: HTMLElement) => root.querySelector('dialog[open], .menu:popover-open')
+/** Resolves once no dialog or menu is open, so that a redraw does not change what one acts on. */
 export async function dialogsClosed(root: HTMLElement, signal: AbortSignal) {
-  while (root.querySelector('dialog[open]'))
-    await new Promise((done) =>
-      root.addEventListener('close', done, { capture: true, once: true, signal }),
-    )
+  while (overlay(root))
+    await new Promise((done) => {
+      for (const event of ['close', 'toggle'])
+        root.addEventListener(event, done, { capture: true, once: true, signal })
+    })
 }

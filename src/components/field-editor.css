@@ -24,30 +24,6 @@
 .field-editor button {
   padding: 3px 8px;
 }
-.field-editor [role="switch"] {
-  appearance: none;
-  border-radius: 20px;
-  width: 36px;
-  height: 21px;
-  padding: 2px;
-  margin: 0;
-  background: var(--muted);
-  cursor: pointer;
-}
-.field-editor [role="switch"]:checked {
-  background: var(--accent);
-}
-.field-editor [role="switch"]::before {
-  content: "";
-  display: block;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  background: white;
-}
-.field-editor [role="switch"]:checked::before {
-  transform: translateX(15px);
-}
 .array-items > div {
   display: flex;
   gap: 4px;

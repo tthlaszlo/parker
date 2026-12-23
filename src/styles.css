@@ -1014,6 +1014,7 @@ main > p,
 .filter-column::after {
   transform: translateY(0) rotate(45deg);
 }
+.menu,
 .cell-menu,
 .column-picker {
   position: fixed;
@@ -1027,10 +1028,82 @@ main > p,
   border-radius: 10px;
   box-shadow: 0 4px 16px #0002;
 }
+.menu:popover-open,
 .cell-menu:popover-open,
 .column-picker:popover-open {
   display: flex;
   flex-direction: column;
+}
+input[role="switch"] {
+  appearance: none;
+  border-radius: 20px;
+  width: 36px;
+  height: 21px;
+  padding: 2px;
+  margin: 0;
+  background: var(--muted);
+  cursor: pointer;
+}
+input[role="switch"]:checked {
+  background: var(--accent);
+}
+input[role="switch"]::before {
+  content: "";
+  display: block;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: white;
+}
+input[role="switch"]:checked::before {
+  transform: translateX(15px);
+}
+.menu {
+  width: max-content;
+  min-width: 160px;
+  max-width: min(300px, 100vw - 16px);
+  padding: 5px;
+  max-height: 46vh;
+  overflow: auto;
+}
+.menu button {
+  display: flex;
+  justify-content: flex-start;
+  gap: 9px;
+  min-height: 32px;
+  text-align: left;
+  font-weight: 400;
+  border-color: transparent;
+}
+.menu button:not(:hover) {
+  background: transparent;
+}
+.menu svg {
+  width: 14px;
+  color: var(--muted);
+}
+.menu label {
+  flex-wrap: nowrap;
+  gap: 24px;
+  padding: 7px 9px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.menu label:hover {
+  background: color-mix(in srgb, var(--accent) 5%, var(--bg));
+}
+.menu small {
+  display: block;
+  margin-top: 2px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.menu [role="switch"] {
+  flex: none;
+}
+.menu p {
+  margin: 6px 9px;
 }
 .column-picker > div:first-child,
 .column-picker [role="option"] {
@@ -1356,6 +1429,39 @@ dialog.draft::backdrop {
 }
 .cell .resolve:is(:hover, [aria-expanded="true"]) {
   background: color-mix(in srgb, #388cff 18%, transparent);
+}
+.cell[tabindex]:hover,
+.cell-tools {
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg));
+}
+/* Transparent instead of removed, so that Tab can move from the cell to its buttons. */
+.cell-tools {
+  display: flex;
+  opacity: 0;
+  position: absolute;
+  inset: 0 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px;
+}
+.cell:is(:hover, :focus-visible) > .cell-tools,
+.cell-tools:has(:focus-visible) {
+  opacity: 1;
+}
+.cell-tools button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  min-height: 0;
+  max-width: none;
+}
+.cell-tools button:hover {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+}
+.cell-tools svg {
+  margin: 0;
+  color: inherit;
 }
 .detail {
   position: absolute;

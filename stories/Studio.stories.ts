@@ -47,6 +47,40 @@ export const Paging: Story = {
   },
 }
 export const Tables: Story = {}
+
+function countState(count?: () => Promise<never>): Story {
+  return {
+    render({ mode, narrow }) {
+      const studio = document.createElement('parker-studio')
+      studio.style.height = 'calc(100vh - 2rem)'
+      if (narrow) studio.style.maxWidth = '375px'
+      const host = sample()
+      studio.config = {
+        dialect: 'postgresql',
+        theme: { mode },
+        ...host,
+        queryFn: (sql, params) =>
+          count && sql.startsWith('SELECT COUNT(*)') ? count() : host.queryFn(sql, params),
+      }
+      return studio
+    },
+    async play({ canvasElement }) {
+      const root = canvasElement.querySelector('parker-studio')?.shadowRoot
+      await waitFor(() => {
+        if (!root?.querySelector('.pagination')) throw Error('Waiting for data')
+      })
+      root?.querySelector<HTMLButtonElement>('[title="Settings"]')?.click()
+      root?.querySelector<HTMLInputElement>('[aria-label^="Show total"]')?.click()
+      root?.querySelector<HTMLElement>('.menu')?.hidePopover()
+    },
+  }
+}
+export const CountTotal = countState()
+export const CountTotalNarrow: Story = { ...countState(), args: { narrow: true, mode: 'dark' } }
+export const CountPending = countState(() => new Promise(() => {}))
+export const CountFailed = countState(async () => {
+  throw Error('Count timed out')
+})
 export const ReadOnly: Story = { args: { readOnly: true, dialect: 'mysql' } }
 export const NarrowDark: Story = { args: { narrow: true, mode: 'dark' } }
 export const Keys: Story = { args: { dialect: 'redis' } }
@@ -350,6 +384,19 @@ async function openCell(canvasElement: HTMLElement, column: number) {
   cell.dispatchEvent(new MouseEvent('dblclick'))
 }
 
+export const CellTools: Story = {
+  async play({ canvasElement }) {
+    const root = canvasElement.querySelector('parker-studio')?.shadowRoot
+    const cell = await waitFor(() => {
+      const target = root?.querySelectorAll<HTMLElement>('[role=gridcell]')[1]
+      if (!target) throw Error('Waiting for cell')
+      return target
+    })
+    cell.focus()
+  },
+}
+export const CellToolsDark: Story = { ...CellTools, args: { mode: 'dark' } }
+
 export const InlineDraft: Story = {
   async play({ canvasElement }) {
     const root = canvasElement.querySelector('parker-studio')?.shadowRoot
@@ -587,6 +634,41 @@ function tableReview(name: string): Story {
 export const DropTable = tableReview('Drop table')
 export const TruncateTable = tableReview('Truncate table')
 
+function footMenu(name: 'Settings' | 'Tools'): Story {
+  return {
+    async play({ canvasElement }) {
+      const root = canvasElement.querySelector('parker-studio')?.shadowRoot
+      await waitFor(() => {
+        if (!root?.querySelector('.pagination')) throw Error('Waiting for data')
+      })
+      root?.querySelector<HTMLButtonElement>(`.rail-foot [title="${name}"]`)?.click()
+    },
+  }
+}
+export const SettingsMenu = footMenu('Settings')
+export const SettingsMenuDark: Story = { ...SettingsMenu, args: { mode: 'dark', narrow: true } }
+export const ToolsMenu = footMenu('Tools')
+export const ToolsMenuDark: Story = { ...ToolsMenu, args: { mode: 'dark', narrow: true } }
+
+export const SelectedRows: Story = {
+  async play({ canvasElement }) {
+    const root = canvasElement.querySelector('parker-studio')?.shadowRoot
+    for (const row of [1, 2]) {
+      const check = await waitFor(() => {
+        const box = root?.querySelector<HTMLInputElement>(`[aria-label="Select row ${row}"]`)
+        if (!box) throw Error('Waiting for rows')
+        return box
+      })
+      check.click()
+    }
+    root?.querySelector<HTMLButtonElement>('[title="Download rows"]')?.click()
+  },
+}
+export const SelectedRowsNarrow: Story = {
+  ...SelectedRows,
+  args: { mode: 'dark', narrow: true },
+}
+
 export const SchemaSql: Story = {
   args: { extended: true },
   async play({ canvasElement }) {
@@ -665,9 +747,7 @@ export const DiskUsage: Story = {
     })
     root.querySelector<HTMLButtonElement>('[title="Settings"]')?.click()
     root.querySelector<HTMLInputElement>('[aria-label^="Table disk"]')?.click()
-    Array.from(root.querySelectorAll<HTMLButtonElement>('dialog button'))
-      .find((b) => b.textContent === 'Save')
-      ?.click()
+    root?.querySelector<HTMLElement>('.menu')?.hidePopover()
   },
 }
 

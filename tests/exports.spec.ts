@@ -348,3 +348,57 @@ test('grid clipboard scopes exclude filtered streaming', async ({ page }) => {
   await page.getByText('Copy JSON').click()
   await expect(page).toHaveTitle(/^\[\{"id":2,.*\}\]$/)
 })
+
+test('copies and downloads only the selected rows in every format', async ({ page }) => {
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'showSaveFilePicker', { value: undefined })
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (text: string) => localStorage.setItem('copied', text) },
+    })
+  })
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await expect(page.getByLabel('Select row 3', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Copy rows' })).toHaveCount(0)
+  for (const row of [3, 1]) await page.getByLabel(`Select row ${row}`, { exact: true }).check()
+  const copied = () => page.evaluate(() => localStorage.getItem('copied'))
+  await click('Copy rows')
+  await click('TSV')
+  await expect
+    .poll(copied)
+    .toBe(
+      'id\tname\tstatus\towner\ttasks\tcreated_at\r\n1\tField Notes 1\tActive\tAva\t0\t2026-03-01\r\n3\tJuniper 3\tArchived\tKai\t34\t2026-03-03',
+    )
+  await expect(page.getByText('Copied', { exact: true })).toBeVisible()
+  await click('Copy rows')
+  await click('CSV')
+  await expect.poll(copied).toMatch(/^"id","name".*\r\n1,"Field Notes 1".*\r\n3,"Juniper 3"/)
+  await click('Copy rows')
+  await click('JSON')
+  await expect
+    .poll(async () => JSON.parse((await copied())?.replace(/^[^[].*/s, '[]') ?? '[]').length)
+    .toBe(2)
+  for (const format of ['CSV', 'JSON', 'XLSX']) {
+    const saved = page.waitForEvent('download')
+    await click('Download rows')
+    await click(format)
+    const file = await saved
+    expect(file.suggestedFilename()).toBe(`export.${format.toLowerCase()}`)
+    const bytes = await readFile(await file.path())
+    if (format === 'JSON')
+      expect(JSON.parse(bytes.toString()).rows.map((row: unknown[]) => row[0])).toEqual([1, 3])
+    else if (format === 'CSV') expect(bytes.toString().trim().split('\r\n')).toHaveLength(3)
+    else expect(bytes.subarray(0, 2).toString()).toBe('PK')
+  }
+  await expect(page.getByLabel('Select row 3', { exact: true })).toBeChecked()
+})
+
+test('hides row copies and downloads when export is off', async ({ page }) => {
+  await page.locator('parker-studio').evaluate((node) => {
+    const host = node as ParkerStudio
+    if (!host.config) throw Error('Missing fixture')
+    host.config = { ...host.config, features: { export: false } }
+  })
+  await page.getByLabel('Select row 1', { exact: true }).check()
+  await expect(page.getByText('1 selected')).toBeVisible()
+  await expect(page.getByRole('button', { name: /rows$/ })).toHaveCount(0)
+})

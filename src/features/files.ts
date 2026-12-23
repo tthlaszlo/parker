@@ -4,6 +4,111 @@ import { fileLabels } from '../messages/files'
 import { inlineLabels } from '../messages/inline'
 import { download, streamExport } from './stream'
 
+const allLabels = (ctx: Context) =>
+  labels(ctx.config, { ...fileLabels, clipboardError: inlineLabels.clipboardError })
+
+async function encode(format: string, columns: string[], records: unknown[][]) {
+  if (format === 'JSON')
+    return JSON.stringify(
+      records.map((row) => Object.fromEntries(columns.map((name, i) => [name, row[i]]))),
+    )
+  const tabs = format === 'TSV'
+  return (await import('papaparse')).default.unparse(
+    [
+      columns,
+      ...records.map((row) =>
+        row.map((value) =>
+          value == null || typeof value === 'number' || typeof value === 'boolean'
+            ? value
+            : show(value),
+        ),
+      ),
+    ],
+    {
+      delimiter: tabs ? '\t' : ',',
+      // Spreadsheets take plain tabs, so quote only what would break a row.
+      quotes: tabs ? false : (value) => typeof value === 'string',
+      escapeFormulae: true,
+    },
+  )
+}
+
+async function save(
+  ctx: Context,
+  format: string,
+  columns: string[],
+  source: (signal: AbortSignal) => AsyncIterable<unknown[][]> | Iterable<unknown[][]>,
+) {
+  const l = allLabels(ctx)
+  const cancel = new AbortController(),
+    progress = el('progress'),
+    stop = el('button', l.cancelExport),
+    panel = bar(progress, stop)
+  progress.setAttribute('aria-label', l.export)
+  stop.onclick = () => {
+    cancel.abort()
+    panel.remove()
+  }
+  ctx.root.append(panel)
+  const signal = AbortSignal.any([ctx.signal, cancel.signal])
+  async function* batches() {
+    let written = 0
+    for await (const batch of source(signal)) {
+      signal.throwIfAborted()
+      yield batch
+      written += batch.length
+      stop.textContent = ctx.i18n.count('exportProgress', written)
+      // Give input and rendering a turn even with an in-memory adapter.
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      signal.throwIfAborted()
+    }
+  }
+  try {
+    if (format === 'XLSX') {
+      const { xlsx } = await import('./xlsx')
+      const blob = await xlsx(columns, batches(), signal, l)
+      signal.throwIfAborted()
+      download(blob, 'export.xlsx')
+    } else {
+      await streamExport(format, columns, batches(), signal, l.downloadSize, ctx.config.openExport)
+    }
+  } catch (error) {
+    if (!signal.aborted) throw error
+  } finally {
+    panel.remove()
+  }
+}
+function* chunks(records: unknown[][]) {
+  for (let i = 0; i < records.length; i += 500) yield records.slice(i, i + 500)
+}
+
+/** Copies or downloads the selected rows from the menu of their button. */
+export async function transferRows(
+  ctx: Context,
+  anchor: HTMLButtonElement,
+  copy: boolean,
+  format: string,
+  columns: string[],
+  records: unknown[][],
+) {
+  const l = allLabels(ctx)
+  ctx.root.querySelector<HTMLElement>('.menu')?.hidePopover()
+  if (!copy) return save(ctx, format, columns, () => chunks(records))
+  const text = await encode(format, columns, records)
+  if (ctx.signal.aborted) return
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    throw Error(l.clipboardError)
+  }
+  const caption = anchor.querySelector('span')
+  if (!caption) return
+  caption.textContent = l.copied
+  setTimeout(() => {
+    caption.textContent = l.copyRows
+  }, 1500)
+}
+
 export function exportDialog(
   ctx: Context,
   columns: string[],
@@ -11,7 +116,7 @@ export function exportDialog(
   selected: ReadonlySet<number>,
   all?: (signal: AbortSignal) => AsyncIterable<unknown[][]>,
 ) {
-  const l = labels(ctx.config, { ...fileLabels, clipboardError: inlineLabels.clipboardError })
+  const l = allLabels(ctx)
   const { count } = ctx.i18n
   const subset = selected.size ? rows.filter((_, i) => selected.has(i)) : []
   const scopes = [l.currentRows]
@@ -24,24 +129,7 @@ export function exportDialog(
   function copy(csv: boolean) {
     const action = button(csv ? l.copyCsv : l.copyJson, () =>
       ctx.run(async () => {
-        const records = currentRows()
-        const text = csv
-          ? (await import('papaparse')).default.unparse(
-              [
-                columns,
-                ...records.map((row) =>
-                  row.map((value) =>
-                    value == null || typeof value === 'number' || typeof value === 'boolean'
-                      ? value
-                      : show(value),
-                  ),
-                ),
-              ],
-              { quotes: (value) => typeof value === 'string', escapeFormulae: true },
-            )
-          : JSON.stringify(
-              records.map((row) => Object.fromEntries(columns.map((name, i) => [name, row[i]]))),
-            )
+        const text = await encode(csv ? 'CSV' : 'JSON', columns, currentRows())
         if (ctx.signal.aborted || !action.isConnected) return
         try {
           await navigator.clipboard.writeText(text)
@@ -68,56 +156,10 @@ export function exportDialog(
     ctx,
     count('exportRows', subset.length || rows.length),
     section(scope, copies, format),
-    async () => {
-      const cancel = new AbortController(),
-        progress = el('progress'),
-        stop = el('button', l.cancelExport),
-        panel = bar(progress, stop)
-      progress.setAttribute('aria-label', l.export)
-      stop.onclick = () => {
-        cancel.abort()
-        panel.remove()
-      }
-      ctx.root.append(panel)
-      const signal = AbortSignal.any([ctx.signal, cancel.signal])
+    () => {
       const records = currentRows()
-      function* current() {
-        for (let i = 0; i < records.length; i += 500) yield records.slice(i, i + 500)
-      }
-      async function* batches() {
-        let written = 0
-        const source = filtered() && all ? all(signal) : current()
-        for await (const batch of source) {
-          signal.throwIfAborted()
-          yield batch
-          written += batch.length
-          stop.textContent = count('exportProgress', written)
-          // Give input and rendering a turn even with an in-memory adapter.
-          await new Promise((resolve) => setTimeout(resolve, 0))
-          signal.throwIfAborted()
-        }
-      }
-      try {
-        if (format.value === 'XLSX') {
-          const { xlsx } = await import('./xlsx')
-          const blob = await xlsx(columns, batches(), signal, l)
-          signal.throwIfAborted()
-          download(blob, 'export.xlsx')
-        } else {
-          await streamExport(
-            format.value,
-            columns,
-            batches(),
-            signal,
-            l.downloadSize,
-            ctx.config.openExport,
-          )
-        }
-      } catch (error) {
-        if (!signal.aborted) throw error
-      } finally {
-        panel.remove()
-      }
+      const source = filtered() && all ? all : () => chunks(records)
+      return save(ctx, format.value, columns, source)
     },
     l.download,
   )

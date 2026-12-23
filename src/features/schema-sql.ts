@@ -28,7 +28,7 @@ export async function schemaSql(
   if (buttons[0].disabled) return
   for (const b of buttons) b.disabled = true
   list.querySelector('[role=alert]')?.remove()
-  const available = () => list.closest('dialog')?.open && !signal.aborted
+  const available = () => list.matches(':popover-open') && !signal.aborted
   function requireText(value: unknown) {
     if (typeof value !== 'string' || !value.trim()) throw Error(l.missingSchema)
     return value.trim()
@@ -107,7 +107,7 @@ export async function schemaSql(
         ),
       )
     content.append(error, el('pre', text))
-    list.closest('dialog')?.close()
+    list.hidePopover()
     dialog(ctx, l.schemaSql, content, () => {}, l.close)
   } catch {
     if (available()) {

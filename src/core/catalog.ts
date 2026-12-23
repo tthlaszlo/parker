@@ -3,7 +3,7 @@ import type { Preload } from '../features/preload'
 import { normalize, transport } from '../transport'
 import type { CatalogSnapshot, Statement } from '../types'
 import { plainColumns, type snapshotStore, takeSnapshot } from './snapshot'
-import type { Context } from './ui'
+import { type Context, overlay } from './ui'
 /** What one element keeps in memory for one connection, also while another view is shown. */
 export class Session extends Map<string, string> {
   /** The table list, loading or complete, so that the next view can show it at once. */
@@ -525,8 +525,8 @@ function createListing(ctx: Context, db: ReturnType<typeof dialect>, batch: numb
         },
         /** Reloads for a table without columns that an earlier view listed: it may be gone. */
         vanished() {
-          // A reload would close a dialog opened in the meantime.
-          if (!reused || next.root.querySelector('dialog[open]')) return false
+          // A reload would close a dialog or menu opened in the meantime.
+          if (!reused || overlay(next.root)) return false
           state.forget(true)
           next.refresh()
           return true

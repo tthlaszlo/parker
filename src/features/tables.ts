@@ -29,6 +29,7 @@ import {
   el,
   input,
   loading,
+  menu,
   select,
   show,
 } from '../core/ui'
@@ -271,6 +272,17 @@ export async function mount(workspace: Context) {
       hidden = new Set(hiddenByDefault(meta, keys)),
       offset = 0
     if (hidden.size === fields.length) hidden.clear()
+    // Paging and sorting keep the count. Anything else that draws the rows reads it again.
+    let total: Promise<string> | undefined
+    let counting: AbortController | undefined
+    const turn = () => render(undefined, true)
+    function countRows() {
+      counting = new AbortController()
+      const { query } = queries(transport(c, AbortSignal.any([ctx.signal, counting.signal])))
+      return query(db.countRows(t, filters), ['total']).then(({ rows }) =>
+        number(BigInt(rows[0][0] as string)),
+      )
+    }
     let layout = fields.slice()
     function apply(next: Filter[]) {
       filters = next
@@ -321,7 +333,7 @@ export async function mount(workspace: Context) {
           form.closest('dialog')?.close()
           sort = []
           offset = 0
-          run(render)
+          run(turn)
         }),
       )
       dialog(
@@ -331,7 +343,7 @@ export async function mount(workspace: Context) {
         async () => {
           sort = [{ column: col.value, desc: direction.selectedIndex === 1 }]
           offset = 0
-          await render()
+          await turn()
         },
         l.apply,
         sortButton,
@@ -359,8 +371,12 @@ export async function mount(workspace: Context) {
       columnsButton.classList.toggle('active', !!hidden.size)
       sortButton.classList.toggle('active', !!sort.length)
     }
-    async function render(loader?: HTMLElement) {
+    async function render(loader?: HTMLElement, keepTotal = false) {
       ctx.signal.throwIfAborted()
+      if (!keepTotal) {
+        counting?.abort()
+        total = undefined
+      }
       const pending = loader ?? tableLoader(ctx, t.name, true)
       pending.setAttribute('aria-busy', 'true')
       download.disabled = sql.disabled = true
@@ -428,7 +444,7 @@ export async function mount(workspace: Context) {
             () => {
               size = take.valueAsNumber
               offset = skip.valueAsNumber
-              return render()
+              return turn()
             },
             l.apply,
             range,
@@ -437,34 +453,37 @@ export async function mount(workspace: Context) {
       )
       const prev = button(l.previous, () => {
           offset = Math.max(0, offset - size)
-          run(render)
+          run(turn)
         }),
         next = button(l.next, () => {
           offset += size
-          run(render)
+          run(turn)
         })
       prev.disabled = !offset
       next.disabled = rows.length <= size
+      const last = rows.length <= size
+      const sum = el('span')
+      const showTotal = (total: string) => {
+        sum.textContent = format(l.totalRows, { total })
+      }
+      if (last && data.length) showTotal(number(offset + data.length))
+      else if ((!last || offset) && state.get('countRows') === 'true') {
+        showTotal('…')
+        total ??= countRows()
+        // The rows stay usable without a total, so a failure is only noted next to the range.
+        total.then(showTotal, (error) => {
+          showTotal('?')
+          sum.title = error.message
+        })
+      }
       const footer = bar(
         el('span', '', 'grow'),
         range,
-        ...(rows.length <= size && data.length
-          ? [el('span', format(l.totalRows, { total: number(offset + data.length) }))]
-          : []),
+        sum,
         decorate(prev, 'previous'),
         decorate(next, 'next'),
       )
       footer.classList.add('pagination')
-      if (rows.length > size && state.get('countRows') === 'true') {
-        const statement = db.countRows(t, filters)
-        run(async () => {
-          const result = await query(statement, ['total'])
-          const total = String(result.rows[0]?.[0])
-          if (/^\d+$/.test(total) && main.contains(footer)) {
-            range.after(el('span', format(l.totalRows, { total: number(BigInt(total)) })))
-          }
-        })
-      }
       const identity = (i: number) =>
         Object.fromEntries(keys.map((k) => [k, data[i][columns.indexOf(k)]]))
       const keyed = (i: number) =>
@@ -530,6 +549,37 @@ export async function mount(workspace: Context) {
         actions.replaceChildren()
         if (!selected.size) return
         actions.append(el('span', count('selected', selected.size)))
+        const offer = (copy: boolean, formats: string[]) => {
+          const anchor = tool(
+            copy ? 'copy' : 'download',
+            copy ? l.copyRows : l.downloadRows,
+            () =>
+              menu(
+                ctx.root,
+                anchor,
+                formats.map((format) =>
+                  button(format, () =>
+                    run(async () =>
+                      (await import('./files')).transferRows(
+                        ctx,
+                        anchor,
+                        copy,
+                        format,
+                        visible,
+                        displayed.filter((_, i) => selected.has(i)),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            true,
+          )
+          actions.append(anchor)
+        }
+        if (flags?.export !== false) {
+          offer(true, ['TSV', 'CSV', 'JSON'])
+          offer(false, ['CSV', 'JSON', 'XLSX'])
+        }
         if (selected.size === 1) {
           actions.append(button(editable && keyed(first) ? l.edit : l.view, () => edit(first)))
           if (editable && (keys.length || fields.length === columns.length))
@@ -678,7 +728,7 @@ export async function mount(workspace: Context) {
             columns + ' ×',
             () => {
               sort = []
-              run(render)
+              run(turn)
             },
             '',
             format(l.clearSort, { columns }),
@@ -753,6 +803,7 @@ export async function mount(workspace: Context) {
           activate(i, j, anchor, 'edit')
         },
         clipboard: activate,
+        editable: writable,
         selected,
         select: (i, on) => {
           if (on) selected.add(i)
@@ -767,7 +818,7 @@ export async function mount(workspace: Context) {
           else if (existing) existing.desc = true
           else sort.push({ column, desc: false })
           offset = 0
-          run(render)
+          run(turn)
         },
       })
       pending.replaceWith(actions, view, footer)

@@ -27,6 +27,8 @@ const paths = {
   key: 'M21 8a6 6 0 0 1-8 6l-3 3H7v3H3v-4l7-7a6 6 0 1 1 11-1zM16 7h.1',
   run: 'M6 3l14 9-14 9z',
   save: 'M4 3h13l4 4v14H3V3zM8 3v6h8V3M7 21v-8h10v8',
+  edit: 'M4 20l1-5L16 4l4 4L9 19zM13 7l4 4',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15',
 }
 export function icon(name: keyof typeof paths) {

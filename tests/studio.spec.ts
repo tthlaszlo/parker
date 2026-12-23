@@ -190,7 +190,7 @@ test('navigates table history and toggles the rail', async ({ page }) => {
   await click('Toggle sidebar')
   await click('Settings')
   await page.getByLabel('Compact rows').check()
-  await click('Save')
+  await page.keyboard.press('Escape')
   await expect(page.getByRole('row').first()).toHaveCSS('height', '28px')
   await click('Tools')
   await click('Open database schema')
@@ -254,8 +254,8 @@ test('counts only on request and restores console drafts after browsing', async 
   await expect(page.getByText('1–50', { exact: true })).toBeVisible()
   await expect(page.getByText('of 240')).toHaveCount(0)
   await click('Settings')
-  await page.getByLabel('Count filtered rows (can be slow)').check()
-  await click('Save')
+  await page.getByLabel('Show total row count').check()
+  await page.keyboard.press('Escape')
   await expect(page.getByText('of 240')).toBeVisible()
   await click('SQL console')
   const editor = page.locator('.cm-content')
@@ -983,6 +983,59 @@ test('cell clipboard stages TSV, copies drafts, rejects overflow and saves expli
   }
 })
 
+test('cell buttons copy and edit inline, also with unsaved drafts and the keyboard', async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    let text = ''
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        readText: async () => text,
+        writeText: async (value: string) => {
+          text = value
+        },
+      },
+    })
+  })
+  const copied = () => page.evaluate(() => navigator.clipboard.readText())
+  const edit = page.getByRole('button', { name: 'Edit cell', exact: true })
+  const copy = page.getByRole('button', { name: 'Copy cell value', exact: true })
+  const editor = page.locator('dialog textarea')
+  const cells = page.getByRole('gridcell')
+  await expect(copy).toHaveCount(0)
+  await cells.nth(1).hover()
+  await copy.click()
+  await expect.poll(copied).toBe('Field Notes 1')
+  // A double click on a button must not open the editor as well.
+  await copy.dblclick()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await edit.click()
+  await editor.fill('Changed')
+  await editor.press('Enter')
+  await expect(page.getByText('Changed rows: 1')).toBeVisible()
+  await page.getByText('Changed', { exact: true }).hover()
+  await copy.click()
+  await expect.poll(copied).toBe('Changed')
+  await cells.nth(7).hover()
+  await edit.click()
+  await editor.fill('Second')
+  await editor.press('Enter')
+  await expect(page.getByText('Changed rows: 2')).toBeVisible()
+  await page.mouse.move(0, 0)
+  await cells.first().focus()
+  await page.keyboard.press('Tab')
+  await expect(copy).toBeFocused()
+  await expect(page.locator('.cell-tools')).toHaveCSS('opacity', '1')
+  await page.keyboard.press('Enter')
+  await expect.poll(copied).toBe('1')
+  await page.keyboard.press('Tab')
+  await expect(cells.nth(1)).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(edit).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(editor).toHaveValue('Changed')
+})
+
 test('cell clipboard handles denied access', async ({ page }) => {
   await page.evaluate(() => {
     async function deny() {
@@ -1069,7 +1122,7 @@ test('disk usage is opt-in and scoped to the connection', async ({ page }) => {
   await expect(studio).not.toHaveAttribute('data-sized', 'yes')
   await studio.getByRole('button', { name: 'Settings', exact: true }).click()
   await studio.getByLabel(/^Table disk/).check()
-  await studio.getByRole('button', { name: 'Save', exact: true }).click()
+  await page.keyboard.press('Escape')
   await expect(sizes).toHaveText(['—', '—'])
   await expect(studio.getByRole('grid')).toBeVisible()
   await studio.evaluate((node) => {

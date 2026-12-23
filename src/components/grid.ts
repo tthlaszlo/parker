@@ -22,6 +22,8 @@ export function grid(
       anchor: HTMLElement,
       action: 'copy' | 'paste' | 'menu',
     ) => void
+    /** Cells that offer an edit button. Every cell with a clipboard offers a copy button. */
+    editable?: (i: number, j: number) => boolean
     draft?: (i: number, j: number) => string | null | undefined
     select?: (i: number, on: boolean) => void
     selected?: Set<number>
@@ -52,6 +54,22 @@ export function grid(
   const detail = el('div', '', 'detail')
   plane.append(lines, detail)
   view.append(plane)
+  // One set of buttons moves to the cell in use, so scrolling does not build them for every cell.
+  const tools = el('div', '', 'cell-tools')
+  tools.ondblclick = (event) => event.stopPropagation()
+  function offer(i: number, j: number, cell: HTMLElement) {
+    if (tools.parentElement === cell) return
+    const add = (name: 'edit' | 'copy', label: string, action: () => void) => {
+      const tool = button('', action, '', label)
+      tool.title = label
+      tool.append(icon(name))
+      tools.append(tool)
+    }
+    tools.replaceChildren()
+    if (options.editable?.(i, j)) add('edit', l.editCell, () => options.edit?.(i, j, cell))
+    add('copy', l.copyValue, () => options.clipboard?.(i, j, cell, 'copy'))
+    cell.append(tools)
+  }
   let expanded: { row: number; column: number; controller: AbortController } | undefined
   function close() {
     const previous = expanded
@@ -195,6 +213,7 @@ export function grid(
           const clipboard = options.clipboard
           if (clipboard) {
             cell.tabIndex = 0
+            cell.onpointerenter = cell.onfocus = () => offer(i, j, cell)
             cell.oncontextmenu = (event) => {
               if (event.target !== cell) return
               event.preventDefault()

@@ -673,6 +673,29 @@ test('studio / index editor', async ({ page }) => {
   await expect(dialog).toHaveCount(0)
 })
 
+for (const state of ['cell-tools', 'cell-tools-dark', 'read-only']) {
+  test(`studio / cell buttons / ${state}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=parker-studio--${state}&viewMode=story`)
+    const cells = page.getByRole('gridcell')
+    const edit = page.getByRole('button', { name: 'Edit cell', exact: true })
+    const copy = page.getByRole('button', { name: 'Copy cell value', exact: true })
+    await cells.nth(1).hover()
+    await expect(edit).toHaveCount(state === 'read-only' ? 0 : 1)
+    await expect(page.locator('.cell-tools')).toHaveCSS('opacity', '1')
+    const [cell, box] = [await cells.nth(1).boundingBox(), await copy.boundingBox()]
+    if (!cell || !box) throw Error('Missing layout')
+    expect(box.x + box.width).toBeLessThanOrEqual(cell.x + cell.width)
+    expect(box.y).toBeGreaterThanOrEqual(cell.y)
+    expect(box.y + box.height).toBeLessThanOrEqual(cell.y + cell.height)
+    // Primary keys can only be copied.
+    await cells.first().hover()
+    await expect(copy).toHaveCount(1)
+    await expect(edit).toHaveCount(0)
+    await page.mouse.move(0, 0)
+    await expect(page.locator('.cell-tools')).toHaveCSS('opacity', '0')
+  })
+}
+
 test('studio / cell clipboard and protected key', async ({ page }) => {
   await page.goto('/iframe.html?id=parker-studio--cell-clipboard&viewMode=story')
   const paste = page.getByRole('button', { name: 'Paste', exact: true })
@@ -707,6 +730,24 @@ test('studio / snippet folders', async ({ page }) => {
   await expect(item).toBeVisible()
   await expect(page.getByRole('button', { name: 'Delete folder and its snippets' })).toBeDisabled()
 })
+
+for (const [state, total] of [
+  ['count-total', 'of 240'],
+  ['count-total-narrow', 'of 240'],
+  ['count-pending', 'of …'],
+  ['count-failed', 'of ?'],
+]) {
+  test(`studio / row count / ${state}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=parker-studio--${state}&viewMode=story`)
+    const footer = page.locator('.pagination')
+    await expect(footer.getByText(total, { exact: true })).toBeVisible()
+    await expect(page.getByRole('alert')).toBeEmpty()
+    await footer.getByRole('button', { name: 'Next', exact: true }).click()
+    await expect(footer.getByText('51–100', { exact: true })).toBeVisible()
+    await expect(footer.getByText(total, { exact: true })).toBeVisible()
+    expect(await footer.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+  })
+}
 
 test('studio / paging', async ({ page }) => {
   await page.goto('/iframe.html?id=parker-studio--paging&viewMode=story')
@@ -792,6 +833,63 @@ for (const action of ['drop', 'truncate']) {
     await expect(dialog.getByText('Confirm change')).toBeEnabled()
     await dialog.getByText('Cancel').click()
     await expect(page.getByText('Alter table', { exact: true })).toBeVisible()
+  })
+}
+
+for (const [state, name, options] of [
+  [
+    'tools-menu',
+    'Tools',
+    ['Open database schema', 'Database schema SQL', 'Reload database', 'Reset studio state'],
+  ],
+  [
+    'tools-menu-dark',
+    'Tools',
+    ['Open database schema', 'Database schema SQL', 'Reload database', 'Reset studio state'],
+  ],
+  ['selected-rows', 'Download rows', ['CSV', 'JSON', 'XLSX']],
+  ['selected-rows-narrow', 'Download rows', ['CSV', 'JSON', 'XLSX']],
+] as const) {
+  test(`studio / menu / ${state}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=parker-studio--${state}&viewMode=story`)
+    const menu = page.getByRole('dialog', { name, exact: true })
+    const anchor = page.getByRole('button', { name, exact: true })
+    await expect(menu.getByRole('button')).toHaveText([...options])
+    await expect(menu).toBeInViewport({ ratio: 1 })
+    await anchor.click()
+    await expect(menu).toHaveCount(0)
+    await anchor.click()
+    await expect(menu).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(menu).toHaveCount(0)
+    await anchor.click()
+    await expect(menu).toBeVisible()
+    await page.getByText('Tables (2)').click()
+    await expect(menu).toHaveCount(0)
+  })
+}
+
+for (const state of ['settings-menu', 'settings-menu-dark']) {
+  test(`studio / ${state}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=parker-studio--${state}&viewMode=story`)
+    const menu = page.getByRole('dialog', { name: 'Settings', exact: true })
+    await expect(menu).toBeInViewport({ ratio: 1 })
+    await expect(menu.getByRole('button')).toHaveCount(0)
+    await expect(menu.getByRole('switch')).toHaveCount(4)
+    const count = menu.getByRole('switch', { name: 'Show total row count' })
+    await expect(count).toHaveAccessibleDescription('Can be slow on large tables.')
+    expect(await menu.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+    const compact = menu.getByRole('switch', { name: 'Compact rows' })
+    await compact.check()
+    await count.press('Space')
+    // Both changes apply together, once the menu closes.
+    await page.getByText('Tables (2)').click()
+    await expect(menu).toHaveCount(0)
+    await expect(page.getByRole('row').first()).toHaveCSS('height', '28px')
+    await expect(page.getByText('of 240')).toBeVisible()
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await expect(compact).toBeChecked()
+    await expect(count).toBeChecked()
   })
 }
 

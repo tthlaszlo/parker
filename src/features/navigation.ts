@@ -1,7 +1,7 @@
 import type { Catalog, Relation } from '../core/catalog'
 import { decorate, icon, tool } from '../core/icons'
 import { appendRows, listingNote, redraw } from '../core/table-list'
-import { bar, button, type Context, dialog, el, input, select } from '../core/ui'
+import { bar, button, type Context, dialog, el, input, overlay, select } from '../core/ui'
 import type { Table } from '../dialects/sql'
 import { format, labels } from '../messages'
 import { sqlLabels } from '../messages/sql'
@@ -64,7 +64,7 @@ export function navigation(
       void catalog.whole().then((listed) => {
         // A later choice wins, and work started in the meantime must not disappear.
         if (!listed || token !== request) return
-        if (ctx.root.matches('[data-dirty]') || ctx.root.querySelector('dialog[open]')) return
+        if (ctx.root.matches('[data-dirty]') || overlay(ctx.root)) return
         open(name, pos)
       })
       return
