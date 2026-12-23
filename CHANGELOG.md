@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Made the console controls easier to read. **Parameters (JSON)** sits below the editor with an example, **History** is a toolbar menu that shows the queries, and **Font size** and **Keybindings** have visible names.
 - Added **Copy rows** (TSV, CSV, JSON) and **Download rows** (CSV, JSON, XLSX) to the bar shown for selected rows. `features.export: false` hides both.
 - Redesigned **Settings** as a menu of switches with short descriptions, without **Save** and **Cancel**. Changes apply when it closes. The labels `countRows` and `diskUsage` are shorter, and `countRowsHint`, `diskUsageHint`, `compactHint` and `flatHint` hold the descriptions.
 - Turned **Tools** into a compact menu with icons, without **Cancel** and **Close**. A click elsewhere, Escape or the button closes it.

@@ -675,6 +675,27 @@ input[type="checkbox"] {
   padding: 10px;
   border-top: 1px solid var(--line);
 }
+.preferences label {
+  flex-wrap: nowrap;
+  padding: 0;
+}
+.preferences select {
+  flex: none;
+  max-width: 60%;
+}
+.parameters {
+  flex-shrink: 0;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+}
+.parameters input {
+  flex-basis: 160px;
+  font-family: ui-monospace, monospace;
+}
+.parameters small {
+  padding: 0;
+  color: var(--muted);
+}
 .toolbar strong.grow {
   min-width: min(110px, 100%);
 }
@@ -1077,6 +1098,15 @@ input[role="switch"]:checked::before {
 }
 .menu button:not(:hover) {
   background: transparent;
+}
+.menu button {
+  width: 100%;
+}
+.menu code {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .menu svg {
   width: 14px;

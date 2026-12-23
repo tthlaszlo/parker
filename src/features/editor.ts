@@ -10,7 +10,7 @@ import {
 import { defaultHighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language'
 import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers } from '@codemirror/view'
-import { button, type Context, el, select } from '../core/ui'
+import { button, type Context, el, select, setting } from '../core/ui'
 import { labels } from '../messages'
 import { consoleLabels } from '../messages/console'
 
@@ -109,7 +109,7 @@ export function enhance(ctx: Context, textarea: HTMLTextAreaElement, tools: HTML
   textarea.onchange = () =>
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: textarea.value } })
   tools.append(
-    bindings,
+    setting(l.keybindings, bindings),
     button(l.formatSql, () =>
       ctx.run(async () => {
         const { format } = await import('sql-formatter')

@@ -48,6 +48,12 @@ export function select(items: string[], label: string, captions: string[] = item
   for (const [i, value] of items.entries()) e.add(new Option(captions[i], value))
   return e
 }
+/** Shows the name of an editor setting beside its control. */
+export function setting(name: string, control: HTMLElement) {
+  const row = el('label')
+  row.append(el('span', name, 'grow'), control)
+  return row
+}
 export function bar(...children: HTMLElement[]) {
   const e = el('div', '', 'bar')
   e.append(...children)

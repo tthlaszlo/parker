@@ -268,6 +268,33 @@ test('counts only on request and restores console drafts after browsing', async 
   await expect(page.getByLabel('Parameters (JSON)')).toHaveValue('[42]')
 })
 
+test('labels console settings and restores queries from the history menu', async ({ page }) => {
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await click('SQL console')
+  const editor = page.locator('.cm-content')
+  const params = page.getByLabel('Parameters (JSON)')
+  await expect(page.locator('.parameters')).toContainText('Parameters (JSON)')
+  await expect(params).toHaveAccessibleDescription(/Placeholder values in order/)
+  const settings = page.locator('.preferences')
+  await expect(settings.getByText('Font size', { exact: true })).toBeVisible()
+  await expect(settings.getByText('Keybindings', { exact: true })).toBeVisible()
+  await expect(settings.getByLabel('Font size')).toContainText('13 px')
+  const menu = page.getByRole('dialog', { name: 'History' })
+  await click('History')
+  await expect(menu).toContainText('Queries and commands you run appear here.')
+  await page.keyboard.press('Escape')
+  await editor.fill('SELECT 1')
+  await click('Run')
+  await expect(page.locator('.output')).toContainText('Rows:')
+  await editor.fill('SELECT 42')
+  await params.fill('[42]')
+  await click('History')
+  await menu.getByRole('button', { name: 'SELECT 1', exact: true }).click()
+  await expect(menu).toHaveCount(0)
+  await expect(editor).toHaveText('SELECT 1')
+  await expect(params).toHaveValue('[]')
+})
+
 test('switches tables in place and cancels stale grid loads', async ({ page }) => {
   const studio = page.locator('parker-studio')
   await studio.evaluate((node) => {

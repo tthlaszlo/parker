@@ -64,6 +64,10 @@ See [field metadata and limits](integration.md#field-editors).
 
 **SQL console** keeps searchable snippets beside the editor and displays results below it. Run executes the selection or the full editor when nothing is selected. Run all submits the entire editor in one request. Hosts can return [ordered statement results](integration.md#multiple-console-results) for separate tabs with timings and errors.
 
+**Parameters (JSON)** below the editor holds the placeholder values as an array in order, such as `[42, "active"]`. Leave it at `[]` for statements without placeholders. Use the placeholder syntax your host expects.
+
+**History** in the toolbar lists up to 30 recent queries. Choosing one replaces the editor contents and resets the parameters to `[]`, without running it. **Font size** and **Keybindings** (Default, Vim or Emacs) are in the sidebar.
+
 Explain prefixes the selected SQL or editor contents with `EXPLAIN`. Use a single statement for Explain.
 
 ## Settings and tools

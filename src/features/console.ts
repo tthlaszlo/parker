@@ -1,7 +1,18 @@
 import { grid } from '../components/grid'
 import { icon, tool } from '../core/icons'
 import { keepsSchema } from '../core/sql-text'
-import { bar, button, type Context, dialog, el, input, loading, select } from '../core/ui'
+import {
+  bar,
+  button,
+  type Context,
+  dialog,
+  el,
+  input,
+  loading,
+  menu,
+  select,
+  setting,
+} from '../core/ui'
 import { format, labels } from '../messages'
 import { consoleLabels } from '../messages/console'
 import { normalize } from '../transport'
@@ -44,14 +55,27 @@ export function openConsole(ctx: Context, initial?: Statement) {
   const controls = el('div', '', 'segments')
   if (config.features?.snippets !== false) tools.append(controls)
   const history: string[] = JSON.parse(state.get('history') ?? '[]')
-  const historyPicker = select([l.history, ...history], l.history)
-  historyPicker.onchange = () => {
-    if (!historyPicker.selectedIndex) return
-    editor.value = historyPicker.value
-    editor.dispatchEvent(new Event('change'))
-    params.value = '[]'
-    params.dispatchEvent(new Event('input'))
-  }
+  const historyButton = tool(
+    'history',
+    l.history,
+    () => {
+      const items = history.map((text) => {
+        const item = button('', () => {
+          item.closest<HTMLElement>('.menu')?.hidePopover()
+          editor.value = text
+          editor.dispatchEvent(new Event('change'))
+          params.value = '[]'
+          params.dispatchEvent(new Event('input'))
+        })
+        item.title = text
+        item.append(el('code', text.slice(0, 200)))
+        return item
+      })
+      const hint = kv ? l.commandHistoryHint : l.historyHint
+      menu(ctx.root, historyButton, [el('p', items.length ? hint : l.noHistory), ...items])
+    },
+    true,
+  )
   const execute = (all = false, explain = false) =>
     run(async () => {
       if (output.querySelector('.loading')) return
@@ -104,8 +128,6 @@ export function openConsole(ctx: Context, initial?: Statement) {
       history.unshift(text)
       history.splice(30)
       state.set('history', JSON.stringify(history))
-      historyPicker.add(new Option(text.slice(0, 80), text), 1)
-      if (historyPicker.options.length > 31) historyPicker.remove(31)
       if (kv || (!Array.isArray(data) && !data?.rows && !data?.statementResults)) {
         output.replaceChildren()
         feedback(output)
@@ -182,7 +204,11 @@ export function openConsole(ctx: Context, initial?: Statement) {
     view.append(controls, panel)
   }
   const sizes = [13, 15, 17, 19]
-  const font = select(sizes.map(String), l.fontSize, sizes.map(ctx.i18n.number))
+  const font = select(
+    sizes.map(String),
+    l.fontSize,
+    sizes.map((size) => ctx.i18n.number(size) + ' px'),
+  )
   font.onchange = () => {
     editor.style.fontSize = font.value + 'px'
     main.style.setProperty('--editor-size', font.value + 'px')
@@ -190,10 +216,14 @@ export function openConsole(ctx: Context, initial?: Statement) {
   font.value = state.get('fontSize') ?? '13'
   font.addEventListener('change', () => state.set('fontSize', font.value))
   font.dispatchEvent(new Event('change'))
-  preferences.append(historyPicker, font)
+  preferences.append(setting(l.fontSize, font))
+  tools.append(historyButton)
+  const parameters = el('label', '', 'parameters')
   if (!kv) {
-    params.title = l.parameters
-    preferences.prepend(params)
+    const hint = el('small', l.parametersHint)
+    hint.id = 'parameters-hint'
+    params.setAttribute('aria-describedby', hint.id)
+    parameters.append(el('span', l.parameters), params, hint)
     tools.append(
       button(l.explain, () => execute(false, true)),
       button(l.runAll, () => execute(true)),
@@ -375,7 +405,7 @@ export function openConsole(ctx: Context, initial?: Statement) {
       execute()
     }
   }
-  main.replaceChildren(tools, editor, output)
+  main.replaceChildren(tools, editor, ...(kv ? [] : [parameters]), output)
   editor.focus()
   if (!kv)
     run(async () => {
