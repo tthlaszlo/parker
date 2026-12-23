@@ -156,6 +156,10 @@ export const schemaLabels = {
   loading: 'Loading…',
   noObjects: 'There is nothing to drop.',
   objectsUnreadable: 'Cannot read the indexes and constraints.',
+  objectsUnquoted:
+    'Cannot read the indexes and constraints: SHOW CREATE TABLE does not quote names with backticks. Check for ANSI_QUOTES in sql_mode and that sql_quote_show_create is on.',
+  textCharacters:
+    'The client character set of this connection ({name}) can store this text altered, so nothing was sent. Use a utf8mb4 connection or ASCII text.',
   objectChanged: 'It changed on the server. Review it again.',
   ownedIndex: 'This index belongs to the constraint {name}. Use Drop constraint.',
   inheritedObject: 'This is inherited from {name}. Drop it there.',
@@ -171,6 +175,8 @@ export const schemaLabels = {
     'Without a primary key, InnoDB orders the rows by this key, so dropping it rebuilds the table.',
   referencesWarning:
     'Foreign keys may be using it: {names}. The server refuses, or moves them to another index, which need not be unique.',
+  otherDatabasesWarning:
+    'Foreign keys in other databases may use this key and are not searched. The server can move them to another index, which need not be unique.',
   acceptRemoval: 'I understand what will be removed',
   removedWhere: 'The new SELECT has no WHERE clause. Previously hidden rows may become visible.',
 }

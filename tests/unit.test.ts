@@ -1481,7 +1481,39 @@ describe('index and constraint changes', () => {
       'Removes PRIMARY KEY pk: d',
       'Also removes or changes: child.',
       'Without a primary key, Parker cannot edit or delete rows of this table.',
+      ...(dialect === 'mariadb' ? [expect.stringContaining('other databases')] : []),
     ])
+    const other = expect.arrayContaining([expect.stringContaining('other databases')])
+    if (dialect === 'mariadb') expect(db.warnings(object('UNIQUE'))).toEqual(other)
+    else expect(db.warnings(object('UNIQUE'))).not.toEqual(other)
+    expect(db.warnings(object('INDEX'))).toHaveLength(1)
+  })
+
+  it.each(dialects)('refuses text the client character set would alter on %s', async (dialect) => {
+    const db = schemaDialect({ dialect })
+    let charset = 'latin1'
+    const reads: string[] = []
+    const read = async ({ sql }: { sql: string }) => {
+      reads.push(sql)
+      return [[charset]]
+    }
+    // Names are not literals, and ASCII is carried by every set.
+    await db.checkText(["ALTER TABLE `Gy'őr` ADD CHECK (`é` = 'O''Brien')"], read)
+    expect(reads).toEqual([])
+    const check = (text: string) =>
+      db.checkText([`ALTER TABLE \`t\` ADD CHECK (a = '${text}')`], read)
+    if (dialect === 'postgresql') {
+      await check('Győr')
+      expect(reads).toEqual([])
+      return
+    }
+    await expect(check('Győr')).rejects.toThrow('latin1')
+    expect(reads).toEqual(['SELECT @@SESSION.character_set_client AS client'])
+    charset = 'utf8mb3'
+    await check('Győr')
+    await expect(check('👍')).rejects.toThrow('utf8mb3')
+    charset = 'utf8mb4'
+    await check('👍')
   })
 
   it('reads keys and checks from SHOW CREATE TABLE, but no column checks', () => {
@@ -1517,5 +1549,14 @@ describe('index and constraint changes', () => {
     expect(list.filter((o) => o.ambiguous).map((o) => o.kind)).toEqual(['CHECK'])
     expect(parseObjects('CREATE TABLE "t" (\n  "a" int\n)', 'index')).toBeUndefined()
     expect(parseObjects('', 'index')).toBeUndefined()
+    const descending = [
+      'CREATE TABLE `t` (',
+      '  `a` int NOT NULL,',
+      '  `c` int NOT NULL,',
+      '  UNIQUE KEY `k1` (`a` DESC),',
+      '  UNIQUE KEY `k2` (`c`)',
+      ') ENGINE=InnoDB',
+    ].join('\n')
+    expect(parseObjects(descending, 'index')?.map((o) => o.standIn)).toEqual([true, false])
   })
 })

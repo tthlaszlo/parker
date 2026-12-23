@@ -80,7 +80,7 @@ export function parseObjects(source: string, drop: DropKind) {
     list.find(
       (item) =>
         item.kind === 'UNIQUE' &&
-        /^\((`(?:[^`]|``)*`(,|\)$))+/.test(item.columns) &&
+        /^\((`(?:[^`]|``)*`( DESC)?(,|\)$))+/.test(item.columns) &&
         [...item.columns.matchAll(/`((?:[^`]|``)*)`/g)].every(([, column]) =>
           required.has(column.replaceAll('``', '`')),
         ),
@@ -132,18 +132,25 @@ export function constraintDialect(config: Config) {
       (WITH RECURSIVE ${family('i.oid')}
         SELECT pg_catalog.string_agg(rel::pg_catalog.regclass::text, ', ' ORDER BY rel::pg_catalog.regclass::text)
         FROM family WHERE rel<>i.oid) AS also,
-      x.indisclustered::int AS clustered, x.indisreplident::int AS replica
+      (WITH RECURSIVE ${family('i.oid')}
+        SELECT pg_catalog.bool_or(k.indisclustered)::int FROM family f
+        JOIN pg_catalog.pg_index k ON k.indexrelid=f.rel) AS clustered,
+      (WITH RECURSIVE ${family('i.oid')}
+        SELECT pg_catalog.bool_or(k.indisreplident)::int FROM family f
+        JOIN pg_catalog.pg_index k ON k.indexrelid=f.rel) AS replica
       ${relation} JOIN pg_catalog.pg_index x ON x.indrelid=r.oid
       JOIN pg_catalog.pg_class i ON i.oid=x.indexrelid ${where} ORDER BY i.relname`
         // Partitions clone keys through conparentid, and checks are inherited by name.
+        const clone = `clone(id) AS (SELECT c.oid
+          UNION SELECT k.oid FROM pg_catalog.pg_constraint k JOIN clone p ON k.conparentid=p.id)`
+        // What goes with a key counts too: publications list partitions, unless told to list the root.
         return `SELECT c.conname::text AS name,
       CASE c.contype WHEN 'p' THEN 'PRIMARY KEY' WHEN 'u' THEN 'UNIQUE' WHEN 'f' THEN 'FOREIGN KEY'
         WHEN 'c' THEN 'CHECK' ELSE 'EXCLUDE' END AS kind,
       pg_catalog.pg_get_constraintdef(c.oid) AS definition, NULL::text AS owner,
       CASE WHEN c.coninhcount>0 OR c.conparentid<>0 THEN (SELECT pg_catalog.string_agg(h.inhparent::pg_catalog.regclass::text, ', ')
         FROM pg_catalog.pg_inherits h WHERE h.inhrelid=r.oid) END AS parent,
-      (WITH RECURSIVE clone(id) AS (SELECT c.oid
-          UNION SELECT k.oid FROM pg_catalog.pg_constraint k JOIN clone p ON k.conparentid=p.id),
+      (WITH RECURSIVE ${clone},
         ${family('c.conrelid')}
         SELECT pg_catalog.string_agg(rel::pg_catalog.regclass::text, ', ' ORDER BY rel::pg_catalog.regclass::text) FROM (
           SELECT k.conrelid AS rel FROM clone JOIN pg_catalog.pg_constraint k ON k.oid=clone.id
@@ -151,12 +158,20 @@ export function constraintDialect(config: Config) {
           UNION SELECT k.conrelid FROM family f JOIN pg_catalog.pg_constraint k ON k.conrelid=f.rel
           WHERE c.contype='c' AND k.contype='c' AND k.conname=c.conname AND f.rel<>c.conrelid
             AND NOT k.conislocal AND k.coninhcount=1) losing) AS also,
-      COALESCE(x.indisclustered,false)::int AS clustered,
-      (COALESCE(x.indisreplident,false) OR (c.contype='p' AND r.relreplident='d' AND EXISTS (
-        SELECT 1 FROM pg_catalog.pg_publication_tables pt JOIN pg_catalog.pg_publication p ON p.pubname=pt.pubname
-        WHERE pt.schemaname=n.nspname AND pt.tablename=r.relname AND (p.pubupdate OR p.pubdelete))))::int AS replica
+      COALESCE(lost.clustered,false)::int AS clustered, COALESCE(lost.replica,false)::int AS replica
       ${relation} JOIN pg_catalog.pg_constraint c ON c.conrelid=r.oid AND c.contype IN ('p','u','f','c','x')
-      LEFT JOIN pg_catalog.pg_index x ON x.indexrelid=c.conindid AND c.contype IN ('p','u','x')
+      LEFT JOIN LATERAL (WITH RECURSIVE ${clone}
+        SELECT pg_catalog.bool_or(x.indisclustered) AS clustered,
+          pg_catalog.bool_or(x.indisreplident OR (c.contype='p' AND t.relreplident='d' AND EXISTS (
+            SELECT 1 FROM pg_catalog.pg_publication_tables pt
+            JOIN pg_catalog.pg_publication p ON p.pubname=pt.pubname
+            JOIN pg_catalog.pg_namespace pn ON pn.nspname=pt.schemaname
+            JOIN pg_catalog.pg_class pr ON pr.relnamespace=pn.oid AND pr.relname=pt.tablename
+            WHERE (p.pubupdate OR p.pubdelete) AND (pr.oid=t.oid
+              OR pr.oid IN (SELECT a.relid FROM pg_catalog.pg_partition_ancestors(t.oid) a))))) AS replica
+        FROM clone JOIN pg_catalog.pg_constraint k ON k.oid=clone.id
+        JOIN pg_catalog.pg_index x ON x.indexrelid=k.conindid
+        JOIN pg_catalog.pg_class t ON t.oid=k.conrelid) lost ON c.contype IN ('p','u','x')
       ${where} AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint o WHERE o.oid=c.conparentid AND o.conrelid=c.conrelid)
       ORDER BY c.conname`
       }),
@@ -191,7 +206,7 @@ export function constraintDialect(config: Config) {
       ),
     ])
     const list = parseObjects(String(created[0]?.[1] ?? ''), drop)
-    if (!list) throw Error(l.objectsUnreadable)
+    if (!list) throw Error(l.objectsUnquoted)
     // A real "?" looks the same as a character the results character set cannot carry.
     const doubtful = (name: string) => /[?\ufffd]/.test(name)
     if (list.some((item) => doubtful(item.name))) {
@@ -274,6 +289,10 @@ export function constraintDialect(config: Config) {
       item.replica && l.replicaWarning,
       item.standIn && l.standInWarning,
       item.references && format(l.referencesWarning, { names: item.references }),
+      // MariaDB moves their foreign keys without saying so.
+      config.dialect === 'mariadb' &&
+        (kind === 'PRIMARY KEY' || kind === 'UNIQUE') &&
+        l.otherDatabasesWarning,
     ].filter((text): text is string => !!text)
   }
 

@@ -21,6 +21,8 @@ async function host(page: Page, dialect: 'postgresql' | 'mariadb' = 'postgresql'
           if (element.dataset.refuse) throw Error('other objects depend on it')
           return []
         }
+        if (sql.includes('character_set_client'))
+          return [{ client: element.dataset.charset ?? 'utf8mb4' }]
         if (element.dataset.unreadable && /AS (clustered|computed)/.test(sql))
           throw Error('permission denied')
         const rows = await query(sql, params)
@@ -261,5 +263,22 @@ test('names MariaDB keys and checks by their kind', async ({ page }) => {
     'CASCADE',
     'SET NULL',
   ])
+  await expect(studio).toHaveAttribute('data-writes', '[]')
+})
+
+test('sends no text the client character set would alter', async ({ page }) => {
+  const studio = await host(page, 'mariadb')
+  await studio.evaluate((node) => {
+    node.dataset.charset = 'latin1'
+  })
+  const dialog = await open(page, 'Add constraint')
+  await dialog.getByLabel('Constraint type').selectOption('CHECK')
+  await dialog.getByLabel('Column name').selectOption('name')
+  await dialog.getByLabel('Compare with').selectOption('text')
+  await dialog.getByLabel('Text value').fill('Győr')
+  await click(page, 'Preview SQL')
+  await click(page, 'Confirm change')
+  await expect(dialog.getByRole('alert')).toContainText('(latin1) can store this text altered')
+  await expect(dialog.getByLabel('Text value')).toHaveValue('Győr')
   await expect(studio).toHaveAttribute('data-writes', '[]')
 })

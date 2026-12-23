@@ -711,6 +711,7 @@ export function editSchema(
         let completed = 0
         try {
           await plan.verify?.()
+          if ('read' in catalog) await db.checkText(statements, catalog.read)
           for (const sql of statements) {
             if (ctx.signal.aborted) return
             await ctx.state.change(ctx.signal, () => ctx.send({ type: 'query', sql }))

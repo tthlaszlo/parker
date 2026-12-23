@@ -1,6 +1,6 @@
 import { format, labels } from '../messages'
 import { schemaLabels } from '../messages/schema'
-import type { Config } from '../types'
+import type { Config, Statement } from '../types'
 import { dialect, type Table } from './sql'
 
 export type Column = {
@@ -118,6 +118,29 @@ export function schemaDialect(config: Config) {
         return `'${value.replaceAll("'", "''")}'`
     }
     throw Error(format(l.invalidDefault, { type: name }))
+  }
+
+  /**
+   * MySQL-family: a client character set that cannot carry quoted text stores it altered,
+   * without an error. Call before sending statements that hold literals.
+   */
+  async function checkText(
+    statements: string[],
+    read: (statement: Statement, names: string[]) => Promise<unknown[][]>,
+  ) {
+    if (pg) return
+    // Matching identifiers too keeps their apostrophes from opening a literal.
+    const text = statements
+      .flatMap((sql) => sql.match(/`(?:[^`]|``)*`|'(?:[^']|'')*'/g) ?? [])
+      .filter((part) => part[0] === "'")
+      .join('')
+    if (!/[\u{80}-\u{10ffff}]/u.test(text)) return
+    const [[client]] = await read({ sql: 'SELECT @@SESSION.character_set_client AS client' }, [
+      'client',
+    ])
+    const wide = /[\u{10000}-\u{10ffff}]/u.test(text)
+    if (!(wide ? /^utf8mb4$/ : /^utf8/).test(String(client)))
+      throw Error(format(l.textCharacters, { name: String(client) }))
   }
 
   function requireSupported() {
@@ -324,6 +347,7 @@ export function schemaDialect(config: Config) {
     types,
     requireSupported,
     literal,
+    checkText,
     target,
     destructive(action: 'dropTable' | 'truncateTable', t: Table) {
       validate(t.schema)

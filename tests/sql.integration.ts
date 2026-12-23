@@ -1231,6 +1231,55 @@ for (const engine of ['mysql', 'mariadb'] as const) {
         ).flat(),
       ).toEqual(['b'])
 
+      // A descending key stands in just as well.
+      await run(
+        'CREATE TABLE downward (a INT NOT NULL, c INT NOT NULL, UNIQUE KEY k1 (a DESC), UNIQUE KEY k2 (c))',
+      )
+      const downward = await objects.list(at('downward'), 'index', read)
+      expect(downward.filter((o) => o.standIn).map((o) => o.name)).toEqual(['k1'])
+      expect(
+        (
+          await read({
+            sql: "SELECT column_name FROM information_schema.columns WHERE table_name='downward' AND column_key='PRI'",
+          })
+        ).flat(),
+      ).toEqual(['a'])
+
+      // A client character set that cannot carry the text alters it without an error.
+      await run('CREATE TABLE typed (t VARCHAR(40) CHARACTER SET utf8mb4)')
+      const typed = { names: ['t'], hasKey: false }
+      const literals = [
+        db.constraint(at('typed'), typed, {
+          kind: 'CHECK',
+          column: 't',
+          operator: '<>',
+          operand: 'text',
+          value: 'Győr',
+        }),
+        db.columns(
+          at('typed'),
+          [
+            {
+              name: 'd',
+              type: 'VARCHAR(255)',
+              defaultValue: 'Győr',
+              nullable: true,
+              primary: false,
+            },
+          ],
+          typed,
+        ),
+      ]
+      await db.checkText(literals, read)
+      await run('SET NAMES latin1')
+      for (const sql of literals) await expect(db.checkText([sql], read)).rejects.toThrow('latin1')
+      // What the refusal prevents.
+      await run(...literals)
+      await run('SET NAMES utf8mb4')
+      const altered = await definition('typed')
+      expect(altered).toContain('Gy?r')
+      expect(altered).not.toContain('Győr')
+
       // AUTO_INCREMENT needs a key, and the server refuses to take the last one.
       await run('CREATE TABLE numbered (id INT AUTO_INCREMENT PRIMARY KEY, a INT)')
       const numbered = await definition('numbered')
@@ -1431,6 +1480,67 @@ test('postgresql adds and drops indexes and constraints exactly', async () => {
     await drop('base', 'constraint', 'base_check')
     for (const name of ['parted', 'parted_one', 'base', 'derived'])
       expect(await definition(name)).toEqual([[], []])
+
+    // Partitions count towards the warnings, and publications list them by default.
+    const flags = async (table: string, kind: DropKind, name: string) => {
+      const { replica, clustered } = await item(table, kind, name)
+      return { replica, clustered }
+    }
+    const none = { replica: false, clustered: false }
+    await run(
+      'CREATE TABLE ranged (id INTEGER PRIMARY KEY, v INTEGER) PARTITION BY RANGE (id)',
+      'CREATE TABLE ranged_one PARTITION OF ranged FOR VALUES FROM (0) TO (10)',
+      'INSERT INTO ranged VALUES (1, 1)',
+      'CREATE TABLE unsent (id INTEGER PRIMARY KEY)',
+    )
+    expect(await flags('ranged', 'constraint', 'ranged_pkey')).toEqual(none)
+    for (const root of [false, true]) {
+      await run(
+        `CREATE PUBLICATION sent FOR TABLE ranged WITH (publish_via_partition_root=${root})`,
+      )
+      expect(await flags('ranged', 'constraint', 'ranged_pkey')).toEqual({
+        replica: true,
+        clustered: false,
+      })
+      expect(await flags('unsent', 'constraint', 'unsent_pkey')).toEqual(none)
+      if (!root) await run('DROP PUBLICATION sent')
+    }
+    // The root's own identity says nothing about the partitions'.
+    await run('ALTER TABLE ranged REPLICA IDENTITY FULL')
+    expect((await flags('ranged', 'constraint', 'ranged_pkey')).replica).toBe(true)
+    await run('UPDATE ranged SET v = 2')
+    await drop('ranged', 'constraint', 'ranged_pkey')
+    await expect(run('UPDATE ranged SET v = 3')).rejects.toThrow('replica identity')
+    await run('DROP PUBLICATION sent')
+
+    await run(
+      'CREATE TABLE leafed (id INTEGER NOT NULL, n INTEGER NOT NULL, CONSTRAINT leafed_key UNIQUE (id)) PARTITION BY RANGE (id)',
+      'CREATE TABLE leafed_one PARTITION OF leafed FOR VALUES FROM (0) TO (10)',
+      'CREATE UNIQUE INDEX leafed_n ON leafed (id, n)',
+    )
+    const leaf = async (column: string) =>
+      String(
+        (
+          await read({
+            sql: `SELECT indexrelid::regclass::text FROM pg_index WHERE indrelid='leafed_one'::regclass AND pg_get_indexdef(indexrelid) LIKE '%(${column})'`,
+          })
+        )[0][0],
+      )
+    for (const [kind, name, column] of [
+      ['constraint', 'leafed_key', 'id'],
+      ['index', 'leafed_n', 'id, n'],
+    ] as const) {
+      expect(await flags('leafed', kind, name)).toEqual(none)
+      const used = await leaf(column)
+      await run(`ALTER TABLE leafed_one REPLICA IDENTITY USING INDEX ${used}`)
+      expect(await flags('leafed', kind, name)).toEqual({ replica: true, clustered: false })
+      await run(
+        'ALTER TABLE leafed_one REPLICA IDENTITY DEFAULT',
+        `ALTER TABLE leafed_one CLUSTER ON ${used}`,
+      )
+      expect(await flags('leafed', kind, name)).toEqual({ replica: false, clustered: true })
+      await run('ALTER TABLE leafed_one SET WITHOUT CLUSTER')
+    }
 
     // A foreign key into a partitioned table is listed once.
     await run(

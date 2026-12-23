@@ -69,6 +69,7 @@ export function sample(extended = false) {
     if (sql.includes('FROM pg_catalog.pg_roles')) return [{ name: 'sample_reader', login: false }]
     if (sql.includes('FROM pg_catalog.pg_policies')) return []
     if (sql.startsWith('EXPLAIN ')) return [{ plan: 'Sample query plan' }]
+    if (sql.includes('character_set_client')) return [{ client: 'utf8mb4' }]
     const args = Object.values(params)
     const entity = String(args[1])
     if (sql.startsWith('SHOW CREATE TABLE ')) {
