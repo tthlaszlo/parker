@@ -1,6 +1,6 @@
 import { arrayItems, fieldEditor } from '../components/field-editor'
 import css from '../components/field-editor.css?inline'
-import { bar, button, type Context, dialog, el, show } from '../core/ui'
+import { bar, button, type Context, dialog, el, refocus, show } from '../core/ui'
 import type { Field } from '../dialects/fields'
 import { format, labels } from '../messages'
 import { inlineLabels } from '../messages/inline'
@@ -216,9 +216,7 @@ export function inline(
     popup?.addEventListener('close', () => {
       lifetime.abort()
       // A repaint may have replaced the cell, so keyboard navigation returns to its new copy.
-      view
-        .querySelector<HTMLElement>(`[data-at="${row}:${column}"]`)
-        ?.focus({ preventScroll: true })
+      refocus(() => view.querySelector(`[data-at="${row}:${column}"]`))
     })
     save = popup?.querySelector<HTMLButtonElement>('.primary')
     if (save) save.disabled = true

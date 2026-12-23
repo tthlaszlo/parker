@@ -95,12 +95,21 @@ test('the cells are one Tab stop and keep their controls reachable', async ({ pa
   await at(page, 11, 1).click()
   await press('Tab')
   await expect(page.getByRole('button', { name: 'Edit cell' })).toBeFocused()
-  // Keys aimed at a control in a cell stay with it.
+  // Keys aimed at a control in a cell stay with it. The browser scrolls the grid for this one.
+  const grid = page.getByRole('grid')
+  await grid.evaluate((node) => {
+    node.addEventListener('scrollend', () => node.setAttribute('data-scrolled', ''), { once: true })
+  })
   await press('ArrowDown')
+  await expect(grid).toHaveAttribute('data-scrolled')
   await expect(page.getByRole('button', { name: 'Edit cell' })).toBeFocused()
+  // A hovered cell takes the buttons, so the pointer leaves the grid.
+  await page.mouse.move(0, 0)
   await press('Tab')
   await press('Tab')
   await expect(page.locator('[data-at]:focus, input[data-row]:focus')).toHaveCount(0)
+  // A repaint while focus is elsewhere keeps the Tab order.
+  await grid.evaluate((node) => node.dispatchEvent(new Event('scroll')))
   await press('Shift+Tab')
   await press('Shift+Tab')
   await press('Shift+Tab')
@@ -150,6 +159,39 @@ test('Enter and F2 edit a cell and focus returns to it', async ({ page }) => {
   await press('ArrowLeft')
   await press('Enter')
   await expect(dialog).toHaveCount(0)
+})
+
+test('staging a change does not take back focus that has moved on', async ({ page }) => {
+  const dialog = page.getByRole('dialog')
+  await at(page, 0, 1).focus()
+  await page.keyboard.press('F2')
+  await dialog.locator('textarea').fill('Changed')
+  // An arrow key that arrives before the dialog has reported that it closed.
+  await dialog.getByRole('button', { name: 'Stage change' }).evaluate(async (node: HTMLElement) => {
+    const root = node.getRootNode() as ShadowRoot
+    node.click()
+    // The change is staged in a microtask, and the close event follows as a task.
+    await new Promise<void>((done) => queueMicrotask(done))
+    root.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
+    )
+    await new Promise((done) => setTimeout(done, 100))
+  })
+  await expectCell(page, 1, 1)
+})
+
+test('focus returns to the cell after a resize behind the record form', async ({ page }) => {
+  await at(page, 0, 0).focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  // Makes the grid repaint, which replaces the cell that opened the form.
+  const cell = await at(page, 0, 0).elementHandle()
+  await page.setViewportSize({ width: 900, height: 500 })
+  await expect.poll(() => cell?.evaluate((node) => node.isConnected)).toBe(false)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expectCell(page, 0, 0)
 })
 
 test('result grids navigate and the shortcuts dialog lists the keys', async ({ page }) => {

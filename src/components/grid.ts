@@ -85,6 +85,8 @@ export function grid(
       node.tabIndex = index
       const trigger = node.querySelector<HTMLButtonElement>('.resolve')
       if (trigger) trigger.tabIndex = index
+      // Buttons in use stay with the active cell, so that a repaint does not change the Tab order.
+      if (!index && tools.parentElement) offer(active.row, active.column, node)
     }
     // The header checkbox has row -1 and stays a Tab stop of its own.
     for (const check of lines.querySelectorAll<HTMLInputElement>('input[data-row]'))
@@ -185,7 +187,8 @@ export function grid(
     if (!held) {
       active.row = Math.max(0, Math.min(rows.length - 1, Math.ceil(scroll / height)))
       let column = 0
-      while (column < columns.length - 1 && columnStart(column) - gutter < view.scrollLeft) column++
+      for (let x = 0; column < columns.length - 1 && x < view.scrollLeft; column++)
+        x += widths[column]
       active.column = column
     }
     const result = document.createDocumentFragment()
@@ -234,7 +237,12 @@ export function grid(
         // The active cell stays in the document, so that it keeps focus and its Tab stop.
         const kept = i === active.row && j === active.column
         const hidden = x < view.scrollLeft || x - width > view.scrollLeft + view.clientWidth + 180
-        if (hidden && !kept) continue
+        if (hidden && !kept) {
+          // Past the right edge, only the active column of its row is still to come.
+          const pending = i === active.row && j < active.column
+          if (x - width > view.scrollLeft + view.clientWidth + 180 && !pending) break
+          continue
+        }
         const draft = header ? undefined : options.draft?.(i, j)
         const value = header ? columns[j] : draft === undefined ? rows[i][j] : draft
         const cell = el('div', '', 'cell' + (value === null ? ' null' : ''))
@@ -303,7 +311,10 @@ export function grid(
             if (!painting && cell.matches(':focus-visible')) reveal(i, j)
           }
           if (clipboard) {
-            cell.onpointerenter = () => offer(i, j, cell)
+            // A scroll under a resting pointer must not take a button from the keyboard.
+            cell.onpointerenter = () => {
+              if (!tools.querySelector(':focus-visible')) offer(i, j, cell)
+            }
             cell.oncontextmenu = (event) => {
               if (event.target !== cell) return
               event.preventDefault()

@@ -54,6 +54,10 @@ export function setting(name: string, control: HTMLElement) {
   row.append(el('span', name, 'grow'), control)
   return row
 }
+/** Brings focus back if it was lost, and leaves it where it has moved since. */
+export function refocus(find: () => HTMLElement | null) {
+  if (document.activeElement === document.body) find()?.focus({ preventScroll: true })
+}
 export function bar(...children: HTMLElement[]) {
   const e = el('div', '', 'bar')
   e.append(...children)
