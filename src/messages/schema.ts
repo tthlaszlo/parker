@@ -153,7 +153,6 @@ export const schemaLabels = {
   indexToDrop: 'Index to drop',
   constraintToDrop: 'Constraint to drop',
   chooseObject: 'Choose what to drop.',
-  loading: 'Loading…',
   noObjects: 'There is nothing to drop.',
   objectsUnreadable: 'Cannot read the indexes and constraints.',
   objectsUnquoted:

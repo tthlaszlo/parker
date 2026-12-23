@@ -62,7 +62,7 @@ Redis and Valkey accept one argument array. Return the native JSON-compatible re
 
 ### Key commands
 
-The key browser sends these commands. A host that restricts commands has to allow those for the actions it offers. Reading uses `SCAN`, `TYPE`, `TTL`, `GET`, `HSCAN`, `SSCAN`, `LRANGE`, `ZRANGE` with `WITHSCORES` and `XRANGE`. In a writable workspace, showing a list also sends `LLEN`.
+The key browser sends these commands. A host that restricts commands has to allow those for the actions it offers. Reading uses `SCAN`, `TYPE`, `TTL`, `GET`, `HSCAN`, `SSCAN`, `LRANGE`, `ZRANGE` with `WITHSCORES` and `XRANGE`. In a writable workspace, showing a list also sends `LLEN` and fails without it.
 
 | Action                                                                | Commands                           |
 | --------------------------------------------------------------------- | ---------------------------------- |
