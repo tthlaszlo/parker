@@ -53,7 +53,8 @@ export function columnForm(
     return el('p', text, 'null')
   }
   function dropDetails(column: ColumnState) {
-    const owners = column.owners.map((owner) => owner.name).join(', ')
+    // A MySQL-family foreign key and its index share a name.
+    const owners = [...new Set(column.owners.map((owner) => owner.name))].join(', ')
     generate = (target) => {
       const sql = db.drop(target, column)
       plan.warnings.push(l.dropColumnWarning)
@@ -111,6 +112,7 @@ export function columnForm(
         value: value.value,
       })
       if (sql && type.value) plan.warnings.push(l.typeWarning)
+      if (sql && type.value && column.serial) plan.warnings.push(l.serialWarning)
       if (sql && config.dialect !== 'postgresql' && column.nullable && !nullable.checked)
         plan.warnings.push(l.nullWarning)
       return sql

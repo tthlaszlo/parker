@@ -702,3 +702,41 @@ test('drops a filtered and sorted column after acknowledgement', async ({ page }
   expect(reads.some((sql) => sql.startsWith('SELECT "id"'))).toBe(true)
   expect(reads.filter((sql) => sql.startsWith('SELECT "') && sql.includes('"owner"'))).toEqual([])
 })
+
+test('names each casualty once and warns about a serial limit', async ({ page }) => {
+  const studio = page.locator('parker-studio')
+  await studio.evaluate(async (node) => {
+    const { sample } = await import('/sample.ts' as string)
+    const query = sample().queryFn
+    ;(node as import('../src').ParkerStudio).config = {
+      dialect: 'postgresql',
+      databaseId: 'serial',
+      queryFn: async (sql: string, params: import('../src').Params) => {
+        const rows = await query(sql, params)
+        if (sql.includes('AS size'))
+          return [
+            { name: 'twice', kind: 'f', size: 1 },
+            { name: 'twice', kind: 'i', size: 1 },
+          ]
+        if (!sql.includes('AS identity_kind')) return rows
+        return rows.map((row: object) => ({
+          ...row,
+          dtype: 'integer',
+          fallback: "nextval('projects_tasks_seq'::regclass)",
+          key_column: 0,
+        }))
+      },
+    }
+  })
+  await page.getByRole('button', { name: 'Structure', exact: true }).click()
+  const dialog = await openColumn(page, 'Change column', 'tasks')
+  await dialog.getByLabel('Data type').selectOption('BIGINT')
+  await dialog.getByRole('button', { name: 'Preview SQL' }).click()
+  await expect(dialog.getByText('Change it with ALTER SEQUENCE.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Back to form' }).click()
+  await dialog.getByLabel('Change').selectOption('Drop column')
+  await dialog.getByLabel('Column name').selectOption('tasks')
+  await expect(dialog.locator('p.mono')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Preview SQL' }).click()
+  await expect(dialog.getByText('Also removes or changes: twice.')).toBeVisible()
+})

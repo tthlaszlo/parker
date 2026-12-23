@@ -4,8 +4,8 @@ import type { Config, Statement } from '../types'
 import { schemaDialect } from './schema'
 import { dialect, type Table } from './sql'
 
-/** An index or constraint that uses the column, with the number of columns it covers. */
-type Owner = { name: string; columns: number }
+/** Something that goes or changes with the column, with the number of columns it covers. */
+type Owner = { name: string; columns: number; primary?: boolean }
 /** A MySQL-family column definition, cut into its type and attributes as the server wrote them. */
 type Definition = {
   type: string
@@ -33,8 +33,14 @@ export type ColumnState = {
   owners: Owner[]
   /** Differs whenever any of the above, or anything else that would be restated, does. */
   revision: string
-  /** PostgreSQL: a collation that differs from the type's own, quoted. */
+  /** PostgreSQL: a collation that differs from the database's default, quoted. */
   collation?: string
+  /** PostgreSQL: numbered by a sequence that keeps its own integer type. */
+  serial?: boolean
+  /** PostgreSQL: the only column of its table. */
+  last?: boolean
+  /** PostgreSQL: a partition or child table has another default. */
+  childDefaults?: boolean
   definition?: Definition
   charset?: string
   /** The server adds a default of its own to a NOT NULL timestamp without one. */
@@ -80,8 +86,11 @@ function quotedNames(text: string) {
 
 const comment =
   /^\/\*(?:M?!\d+)?\s*(?:INVISIBLE|SRID \d+|STORAGE \w+|COLUMN_FORMAT \w+|5\.5 binary format|mariadb-5\.3)\s*\*\/$/i
-const boundary =
-  /^(?:ON|AUTO_INCREMENT|COMMENT|CHECK|INVISIBLE|COLUMN_FORMAT|STORAGE|\/\*[\s\S]*)$/i
+// SQL modes under which SHOW CREATE TABLE leaves attributes such as ON UPDATE out.
+const hidingModes = /\b(NO_FIELD_OPTIONS|MYSQL323|MYSQL40)\b/i
+// MySQL accepts no literal default for these types, not even NULL.
+const noLiteralDefault =
+  /^(tiny|medium|long)?(text|blob)\b|^(json|geometry|point|linestring|polygon|multi\w+|geom\w*collection)\b/i
 
 /** Reads one column of SHOW CREATE TABLE. Character set and collation names come from the catalog. */
 export function parseColumn(source: string) {
@@ -115,11 +124,9 @@ export function parseColumn(source: string) {
     } else if (upper === 'NULL') definition.notNull = word
     else if (upper === 'NOT' && list[i]?.toUpperCase() === 'NULL')
       definition.notNull = `${word} ${next()}`
-    else if (upper === 'DEFAULT') {
-      const value = [next()]
-      while (i < list.length && !boundary.test(list[i])) value.push(list[i++])
-      definition.fallback = value.join(' ')
-    } else if (upper === 'ON' && list[i]?.toUpperCase() === 'UPDATE')
+    // One word, with its parentheses; anything more has to be an attribute of its own.
+    else if (upper === 'DEFAULT') definition.fallback = next()
+    else if (upper === 'ON' && list[i]?.toUpperCase() === 'UPDATE')
       definition.rest.push(`${word} ${next()} ${next()}`)
     else if (/^\/\*M!\d+ COMPRESSED\*\/$/i.test(word)) definition.compressed = word
     else if (upper === 'AUTO_INCREMENT' || upper === 'INVISIBLE' || comment.test(word))
@@ -141,12 +148,18 @@ export function columnDialect(config: Config) {
   const pg = config.dialect === 'postgresql'
 
   async function readPostgres(t: Table, name: string, read: Read): Promise<ColumnState> {
-    const from = `FROM pg_catalog.pg_class r
-      JOIN pg_catalog.pg_namespace n ON n.oid=r.relnamespace
-      JOIN pg_catalog.pg_attribute a ON a.attrelid=r.oid AND NOT a.attisdropped`
-    const where = (b: (value: unknown) => string) =>
-      `n.nspname=${b(t.schema)} AND r.relname=${b(t.name)} AND a.attname=${b(name)}`
-    const fields = ['dtype', 'required', 'fallback', 'identity_kind', 'generated_kind', 'coll']
+    const relation = `FROM pg_catalog.pg_class r JOIN pg_catalog.pg_namespace n ON n.oid=r.relnamespace`
+    const fields = [
+      'dtype',
+      'required',
+      'fallback',
+      'identity_kind',
+      'generated_kind',
+      'coll',
+      'key_column',
+      'total',
+      'overrides',
+    ]
     const [rows, owners] = await Promise.all([
       read(
         build(
@@ -154,61 +167,125 @@ export function columnDialect(config: Config) {
             b,
           ) => `SELECT pg_catalog.format_type(a.atttypid,a.atttypmod) AS dtype, a.attnotnull::int AS required,
       pg_catalog.pg_get_expr(d.adbin,d.adrelid) AS fallback, a.attidentity AS identity_kind, a.attgenerated AS generated_kind,
-      CASE WHEN co.oid IS NOT NULL THEN pg_catalog.quote_ident(cn.nspname) || '.' || pg_catalog.quote_ident(co.collname) END AS coll
-      ${from} JOIN pg_catalog.pg_type ty ON ty.oid=a.atttypid
+      CASE WHEN co.oid IS NOT NULL THEN pg_catalog.quote_ident(cn.nspname) || '.' || pg_catalog.quote_ident(co.collname) END AS coll,
+      (SELECT count(*) FROM pg_catalog.pg_constraint k WHERE k.conrelid=r.oid AND k.contype='p' AND a.attnum=ANY(k.conkey))::int AS key_column,
+      (SELECT count(*) FROM pg_catalog.pg_attribute o WHERE o.attrelid=r.oid AND o.attnum>0 AND NOT o.attisdropped)::int AS total,
+      (WITH RECURSIVE family(rel) AS (SELECT h.inhrelid FROM pg_catalog.pg_inherits h WHERE h.inhparent=r.oid
+          UNION SELECT h.inhrelid FROM pg_catalog.pg_inherits h JOIN family f ON h.inhparent=f.rel)
+        SELECT count(*) FROM family f
+        JOIN pg_catalog.pg_attribute o ON o.attrelid=f.rel AND o.attname=a.attname AND NOT o.attisdropped
+        LEFT JOIN pg_catalog.pg_attrdef e ON e.adrelid=f.rel AND e.adnum=o.attnum
+        WHERE pg_catalog.pg_get_expr(e.adbin,e.adrelid) IS DISTINCT FROM pg_catalog.pg_get_expr(d.adbin,d.adrelid))::int AS overrides
+      ${relation}
+      JOIN pg_catalog.pg_attribute a ON a.attrelid=r.oid AND NOT a.attisdropped
       LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid=r.oid AND d.adnum=a.attnum
-      LEFT JOIN pg_catalog.pg_collation co ON co.oid=a.attcollation AND a.attcollation<>ty.typcollation
-      LEFT JOIN pg_catalog.pg_namespace cn ON cn.oid=co.collnamespace WHERE ${where(b)}`,
+      LEFT JOIN pg_catalog.pg_collation co ON co.oid=a.attcollation AND a.attcollation<>'pg_catalog."default"'::pg_catalog.regcollation
+      LEFT JOIN pg_catalog.pg_namespace cn ON cn.oid=co.collnamespace
+      WHERE n.nspname=${b(t.schema)} AND r.relname=${b(t.name)} AND a.attname=${b(name)}`,
         ),
         fields,
       ),
-      // Indexes that belong to a constraint depend on it, not on the column, so none appear twice.
+      // Of a foreign key, only its own columns count: into its own table, it depends on both ends.
+      // Covers the table with its partitions and child tables, where the column goes too. Whatever
+      // they inherit from the table is named there. A constraint's index can cover more columns than
+      // the constraint itself: INCLUDE columns, expressions and predicates.
       read(
         build(
-          (
-            b,
-          ) => `SELECT c.conname::text AS name, c.contype::text AS kind, cardinality(c.conkey)::int AS size
-      ${from} JOIN pg_catalog.pg_constraint c ON c.conrelid=r.oid AND a.attnum=ANY(c.conkey)
-      WHERE c.contype IN ('p','u','f','c','x') AND ${where(b)}
-      UNION SELECT i.relname::text, 'i', (SELECT count(DISTINCT o.refobjsubid)::int FROM pg_catalog.pg_depend o
-        WHERE o.classid=dep.classid AND o.objid=dep.objid AND o.refclassid=dep.refclassid AND o.refobjid=r.oid AND o.refobjsubid>0)
-      ${from} JOIN pg_catalog.pg_depend dep ON dep.refclassid='pg_catalog.pg_class'::regclass AND dep.refobjid=r.oid
-        AND dep.refobjsubid=a.attnum AND dep.classid='pg_catalog.pg_class'::regclass
-      JOIN pg_catalog.pg_class i ON i.oid=dep.objid AND i.relkind IN ('i','I') WHERE ${where(b)}
+          (b) => `WITH RECURSIVE family(rel, child) AS (
+        SELECT r.oid, false ${relation} WHERE n.nspname=${b(t.schema)} AND r.relname=${b(t.name)}
+        UNION SELECT h.inhrelid, true FROM pg_catalog.pg_inherits h JOIN family f ON h.inhparent=f.rel),
+      target AS (SELECT f.rel, f.child, a.attnum FROM family f
+        JOIN pg_catalog.pg_attribute a ON a.attrelid=f.rel AND a.attname=${b(name)} AND NOT a.attisdropped),
+      uses AS (
+        SELECT t.rel, t.child, t.attnum, c.oid AS id, c.conname::text AS name, c.contype::text AS kind, u.col
+        FROM target t JOIN pg_catalog.pg_constraint c ON c.conrelid=t.rel AND c.contype IN ('p','u','f','c','x')
+          AND (NOT t.child OR (c.conparentid=0 AND NOT (c.contype='c' AND c.coninhcount>0)))
+        CROSS JOIN LATERAL (
+          SELECT pg_catalog.unnest(c.conkey)::int AS col
+          UNION SELECT d.refobjsubid FROM pg_catalog.pg_depend d WHERE c.contype<>'f' AND d.classid='pg_catalog.pg_constraint'::pg_catalog.regclass
+            AND d.objid=c.oid AND d.refclassid='pg_catalog.pg_class'::pg_catalog.regclass AND d.refobjid=c.conrelid
+          UNION SELECT k.col::int FROM pg_catalog.pg_index x CROSS JOIN LATERAL pg_catalog.unnest(x.indkey) AS k(col)
+            WHERE c.contype IN ('p','u','x') AND x.indexrelid=c.conindid
+          UNION SELECT d.refobjsubid FROM pg_catalog.pg_depend d WHERE c.contype IN ('p','u','x')
+            AND d.classid='pg_catalog.pg_class'::pg_catalog.regclass AND d.objid=c.conindid
+            AND d.refclassid='pg_catalog.pg_class'::pg_catalog.regclass AND d.refobjid=c.conrelid) u
+        UNION ALL SELECT t.rel, t.child, t.attnum, i.oid, i.relname::text, 'i', u.col
+        FROM target t JOIN pg_catalog.pg_index x ON x.indrelid=t.rel JOIN pg_catalog.pg_class i ON i.oid=x.indexrelid
+        CROSS JOIN LATERAL (
+          SELECT k.col::int AS col FROM pg_catalog.unnest(x.indkey) AS k(col)
+          UNION SELECT d.refobjsubid FROM pg_catalog.pg_depend d WHERE d.classid='pg_catalog.pg_class'::pg_catalog.regclass
+            AND d.objid=x.indexrelid AND d.refclassid='pg_catalog.pg_class'::pg_catalog.regclass AND d.refobjid=x.indrelid) u
+        WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.contype IN ('p','u','x') AND c.conrelid=x.indrelid AND c.conindid=x.indexrelid)
+          AND NOT (t.child AND EXISTS (SELECT 1 FROM pg_catalog.pg_inherits h WHERE h.inhrelid=x.indexrelid))
+        UNION ALL SELECT t.rel, t.child, t.attnum, s.oid, s.stxname::text, 's', t.attnum
+        FROM target t JOIN pg_catalog.pg_depend d ON d.refclassid='pg_catalog.pg_class'::pg_catalog.regclass
+          AND d.refobjid=t.rel AND d.refobjsubid=t.attnum AND d.classid='pg_catalog.pg_statistic_ext'::pg_catalog.regclass
+        JOIN pg_catalog.pg_statistic_ext s ON s.oid=d.objid
+        UNION ALL SELECT t.rel, t.child, t.attnum, q.oid, q.relname::text, 'q', t.attnum
+        FROM target t JOIN pg_catalog.pg_depend d ON d.refclassid='pg_catalog.pg_class'::pg_catalog.regclass
+          AND d.refobjid=t.rel AND d.refobjsubid=t.attnum AND d.classid='pg_catalog.pg_class'::pg_catalog.regclass AND d.deptype='a'
+        JOIN pg_catalog.pg_class q ON q.oid=d.objid AND q.relkind='S')
+      SELECT CASE WHEN child THEN name || ' (' || rel::pg_catalog.regclass::text || ')' ELSE name END AS name,
+        kind, count(DISTINCT col)::int AS size
+      FROM uses WHERE col>0 GROUP BY rel, child, attnum, id, uses.name, kind HAVING bool_or(col=attnum)
       ORDER BY 1,2`,
         ),
         ['name', 'kind', 'size'],
       ),
     ])
     if (!rows.length) throw Error(l.columnUnreadable)
-    const [type, required, fallback, identity, generated, collation] = rows[0]
+    const [type, required, fallback, identity, generated, collation, key, total, overrides] =
+      rows[0]
+    const serial = !identity && /^nextval\(/i.test(String(fallback))
     return {
       name,
       type: String(type),
       nullable: !Number(required),
       fallback: generated || fallback == null ? null : String(fallback),
       generated: !!generated,
-      identity: !!identity || /^nextval\(/i.test(String(fallback)),
-      primary: owners.some((row) => row[1] === 'p'),
-      owners: owners.map((row) => ({ name: String(row[0]), columns: Number(row[2]) })),
+      identity: !!identity || serial,
+      serial,
+      primary: Number(key) > 0,
+      owners: owners.map((row) => ({
+        name: String(row[0]),
+        columns: Number(row[2]),
+        primary: row[1] === 'p',
+      })),
       collation: collation ? String(collation) : undefined,
+      last: Number(total) === 1,
+      childDefaults: Number(overrides) > 0,
       revision: JSON.stringify([rows, owners]),
     }
   }
 
   async function readMysql(t: Table, name: string, read: Read): Promise<ColumnState> {
-    const fields = ['charset', 'coll', 'table_coll', 'sql_mode', 'explicit_ts', 'results']
-    const [created, settings] = await Promise.all([
+    const fields = [
+      'ns',
+      'entity',
+      'field',
+      'table_ns',
+      'table_entity',
+      'charset',
+      'coll',
+      'table_coll',
+      'sql_mode',
+      'explicit_ts',
+      'results',
+      'quoted',
+    ]
+    const [created, rows] = await Promise.all([
       read({ sql: `SHOW CREATE TABLE ${table(t)}` }, ['Table', 'Create Table']),
       read(
         build(
           // MariaDB opens every table unless each metadata source names the table with constants.
           (
             b,
-          ) => `SELECT c.character_set_name AS charset, c.collation_name AS coll, t.table_collation AS table_coll,
+          ) => `SELECT c.table_schema AS ns, c.table_name AS entity, c.column_name AS field, t.ns AS table_ns,
+      t.entity AS table_entity, c.character_set_name AS charset, c.collation_name AS coll, t.table_collation AS table_coll,
       @@SESSION.sql_mode AS sql_mode, @@SESSION.explicit_defaults_for_timestamp AS explicit_ts,
-      @@SESSION.character_set_results AS results FROM information_schema.columns c
-      JOIN (SELECT table_collation FROM information_schema.tables
+      @@SESSION.character_set_results AS results, @@SESSION.sql_quote_show_create AS quoted
+      FROM information_schema.columns c
+      JOIN (SELECT table_schema AS ns, table_name AS entity, table_collation FROM information_schema.tables
         WHERE table_schema=${b(t.schema)} AND table_name=${b(t.name)}) t
       WHERE c.table_schema=${b(t.schema)} AND c.table_name=${b(t.name)} AND c.column_name=${b(name)}`,
         ),
@@ -221,12 +298,18 @@ export function columnDialect(config: Config) {
     const body = lines.slice(1, end).map((line) => line.trim().replace(/,$/, ''))
     const prefix = id(name) + ' '
     const own = body.filter((line) => line.startsWith(prefix))
-    if (end < 0 || own.length !== 1 || !settings.length) throw Error(l.columnUnreadable)
+    // The catalog can compare names without accents or case, so only the exact ones count.
+    const exact = [t.schema, t.name, name, t.schema, t.name]
+    const settings = rows.filter((row) => exact.every((value, i) => String(row[i]) === value))
+    // Without quoted names, the keys below would not be recognized.
+    const unquoted = String(settings[0]?.[11]) === '0'
+    if (end < 0 || own.length !== 1 || settings.length !== 1 || unquoted)
+      throw Error(l.columnUnreadable)
     const source = own[0].slice(prefix.length)
     const { definition, generated } = parseColumn(source)
-    const [charset, collation, tableCollation, mode, explicit, results] = settings[0].map((v) =>
-      String(v ?? ''),
-    )
+    const [charset, collation, tableCollation, mode, explicit, results] = settings[0]
+      .slice(5)
+      .map((v) => String(v ?? ''))
     const owners: (Owner & { primary: boolean; line: string })[] = []
     for (const line of body) {
       if (!/^(PRIMARY|UNIQUE|KEY|FULLTEXT|SPATIAL|VECTOR|CONSTRAINT)\b/.test(line)) continue
@@ -242,8 +325,9 @@ export function columnDialect(config: Config) {
         line,
       })
     }
-    // Text that would not survive the round trip through this connection.
+    // Hidden attributes, or text that would not survive the round trip through this connection.
     if (
+      hidingModes.test(mode) ||
       (/NO_BACKSLASH_ESCAPES/i.test(mode) && source.includes('\\')) ||
       (results !== 'utf8mb4' && source.includes('?')) ||
       /[\p{Cc}\ufffd]/u.test(source) ||
@@ -311,7 +395,9 @@ export function columnDialect(config: Config) {
         kind = 'TIMESTAMP'
       else throw Error(format(l.unsupportedDefault, { type }))
     }
-    const result = literal({ type: kind, defaultValue: text }, size)
+    // Choosing to set a value makes an empty one an empty string.
+    const empty = !text && (kind === 'VARCHAR(255)' || (pg && kind === 'TEXT'))
+    const result = empty ? "''" : literal({ type: kind, defaultValue: text }, size)
     if (!result) throw Error(format(l.invalidDefault, { type }))
     return result
   }
@@ -329,7 +415,12 @@ export function columnDialect(config: Config) {
     if (state.identity && ((retype && !/^(INTEGER|BIGINT)$/.test(retype)) || renull || drop || set))
       throw Error(l.identityColumn)
     if (state.primary && renull && change.nullable) throw Error(l.primaryColumn)
-    const fallback = set ? value(retype || state.type, change.value) : ''
+    // PostgreSQL passes a new or dropped default on to partitions and child tables.
+    if (state.childDefaults && (set || drop)) throw Error(l.childDefault)
+    let fallback = set ? value(retype || state.type, change.value) : ''
+    // MySQL requires the column's own precision.
+    if (!pg && !retype && fallback === 'CURRENT_TIMESTAMP')
+      fallback += /^(?:timestamp|datetime)(\(\d\))/i.exec(state.type)?.[1] ?? ''
     if (!retype && !renull && !drop && !set) return ''
     const prefix = `ALTER TABLE ${target(t)}`
     const column = id(state.name)
@@ -346,20 +437,41 @@ export function columnDialect(config: Config) {
       if (set) parts.push(`SET DEFAULT ${fallback}`)
       return `${prefix}\n  ${parts.map((part) => `${alterColumn} ${part}`).join(',\n  ')}`
     }
-    // MySQL takes CURRENT_TIMESTAMP only as part of a whole definition.
-    const whole =
-      retype || renull || (fallback === 'CURRENT_TIMESTAMP' && config.dialect === 'mysql')
-    if (!whole)
-      return `${prefix} ALTER COLUMN ${column} ${set ? `SET DEFAULT ${fallback}` : 'DROP DEFAULT'}`
     const d = state.definition
+    // Unknown or hidden attributes could be lost by either statement.
     if (!d || d.inexact) throw Error(l.inexactDefinition)
-    // MODIFY replaces the whole definition, so everything that stays is restated.
     const type = retype ? spelled(retype) : d.type
-    const text = !retype || /^(VARCHAR|TEXT)/.test(retype)
-    let next = set ? fallback : drop ? '' : d.fallback
-    if (!change.nullable && next.toUpperCase() === 'NULL') next = ''
-    if (state.implicitDefaults && !change.nullable && !next && /^timestamp/i.test(type))
+    // Such a server gives a NOT NULL timestamp without a default one of its own, with ON UPDATE.
+    const lacking = !set && (drop || state.fallback === null)
+    if (state.implicitDefaults && !change.nullable && lacking && /^timestamp/i.test(type))
       throw Error(l.inexactDefinition)
+    const whole =
+      retype ||
+      renull ||
+      // MariaDB's ALTER COLUMN loses ON UPDATE over CURRENT_TIMESTAMP, and 10.6 ignores it there.
+      (config.dialect === 'mariadb' && /^(current_timestamp|now|localtime)/i.test(d.fallback)) ||
+      // MySQL takes CURRENT_TIMESTAMP only as part of a whole definition.
+      (config.dialect === 'mysql' &&
+        (fallback.startsWith('CURRENT_TIMESTAMP') ||
+          (drop && change.nullable && noLiteralDefault.test(d.type))))
+    if (!whole) {
+      // Without any default, MySQL and MariaDB 10.6 would make a nullable column required.
+      const next = set ? `SET DEFAULT ${fallback}` : change.nullable ? 'SET DEFAULT NULL' : ''
+      return `${prefix} ALTER COLUMN ${column} ${next || 'DROP DEFAULT'}`
+    }
+    // MODIFY replaces the whole definition, so everything that stays is restated.
+    const text = !retype || /^(VARCHAR|TEXT)/.test(retype)
+    let next = set ? fallback : drop ? 'NULL' : d.fallback
+    if (!change.nullable && next.toUpperCase() === 'NULL') next = ''
+    const updated = d.rest.some((part) => /^ON UPDATE /i.test(part))
+    if (
+      config.dialect === 'mariadb' &&
+      updated &&
+      !change.nullable &&
+      !next &&
+      /^(timestamp|datetime)/i.test(type)
+    )
+      throw Error(l.zeroDefault)
     const parts = [
       type,
       // A type without text has no character set, and new text takes the table's.
@@ -381,7 +493,8 @@ export function columnDialect(config: Config) {
     same,
     drop(t: Table, state: ColumnState) {
       requireSupported()
-      if (state.primary) throw Error(l.dropPrimary)
+      if (state.primary || state.owners.some((owner) => owner.primary)) throw Error(l.dropPrimary)
+      if (state.last) throw Error(l.dropLast)
       const shared = state.owners.find((owner) => owner.columns > 1)
       if (shared) throw Error(format(l.dropShared, { name: shared.name }))
       return `ALTER TABLE ${target(t)} DROP COLUMN ${id(state.name)}`

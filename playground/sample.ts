@@ -107,6 +107,9 @@ export function sample(extended = false) {
           identity_kind: extended && column === 'id' ? 'a' : '',
           generated_kind: '',
           coll: null,
+          key_column: column === 'id' ? 1 : 0,
+          total: schemas[entity].length,
+          overrides: 0,
         },
       ]
     }
@@ -116,12 +119,18 @@ export function sample(extended = false) {
       const text = /char|text|enum/.test(mysqlType(String(args[4])))
       return [
         {
+          ns: args[2],
+          entity: args[3],
+          field: args[4],
+          table_ns: args[0],
+          table_entity: args[1],
           charset: text ? 'utf8mb4' : null,
           coll: text ? 'utf8mb4_0900_ai_ci' : null,
           table_coll: 'utf8mb4_0900_ai_ci',
           sql_mode: 'STRICT_TRANS_TABLES',
           explicit_ts: 1,
           results: 'utf8mb4',
+          quoted: 1,
         },
       ]
     }
