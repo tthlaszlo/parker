@@ -75,3 +75,26 @@ return 'ok'`
 export const zsetDelete = `${scoreCheck}
 redis.call('ZREM', KEYS[1], ARGV[1])
 return 'ok'`
+
+// The scripts that add an entry refuse a missing key, which a plain command would create without an
+// expiry, and an entry that is already there, which it would overwrite.
+const keyCheck = `if redis.call('EXISTS', KEYS[1]) == 0 then return 'missing' end`
+
+// ARGV: field, value.
+export const hashAdd = `${keyCheck}
+if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 1 then return 'exists' end
+redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+return 'ok'`
+
+export const setAdd = `${keyCheck}
+if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 1 then return 'exists' end
+redis.call('SADD', KEYS[1], ARGV[1])
+return 'ok'`
+
+// ARGV: member, score. NaN is the only number that differs from itself.
+export const zsetAdd = `${keyCheck}
+local score = tonumber(ARGV[2])
+if not score or score ~= score then return 'score' end
+if redis.call('ZSCORE', KEYS[1], ARGV[1]) then return 'exists' end
+redis.call('ZADD', KEYS[1], ARGV[2], ARGV[1])
+return 'ok'`

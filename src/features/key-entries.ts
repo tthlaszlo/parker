@@ -59,7 +59,6 @@ export function parse(
   { key, position, length }: Read,
 ): Entry[] | undefined {
   const l = labels(config, keyLabels)
-  const script = (source: string, ...args: string[]) => ['EVAL', source, '1', key, ...args]
   function entry(
     cells: string[],
     parts: Part[],
@@ -92,8 +91,8 @@ export function parse(
             { label: l.value, text: value, editable: true },
           ],
           [`${l.field}: ${field}`],
-          ([, next]) => script(scripts.hashSet, field, value, next),
-          () => script(scripts.hashDelete, field, value),
+          ([, next]) => script(scripts.hashSet, key, field, value, next),
+          () => script(scripts.hashDelete, key, field, value),
         ),
       )
     )
@@ -107,7 +106,7 @@ export function parse(
           [member],
           [{ label: l.member, text: member, editable: true }],
           [`${l.member}: ${member}`],
-          ([next]) => script(scripts.setReplace, member, next),
+          ([next]) => script(scripts.setReplace, key, member, next),
           () => ['SREM', key, member],
         ),
       )
@@ -122,8 +121,8 @@ export function parse(
           { label: l.score, text: score, editable: true, line: true },
         ],
         [`${l.member}: ${member}`, `${l.score}: ${score}`],
-        ([next, nextScore]) => script(scripts.zsetSet, member, score, next, nextScore),
-        () => script(scripts.zsetDelete, member, score),
+        ([next, nextScore]) => script(scripts.zsetSet, key, member, score, next, nextScore),
+        () => script(scripts.zsetDelete, key, member, score),
       ),
     )
   if (kind === 'list') {
@@ -146,10 +145,10 @@ export function parse(
           { label: l.value, text: value, editable: true },
         ],
         [`${l.entryIndex}: ${index}`, `${l.value}: ${value}`],
-        ([, next]) => script(scripts.listSet, ...read, next),
+        ([, next]) => script(scripts.listSet, key, ...read, next),
         () => {
           const marker = crypto.getRandomValues(new Uint32Array(4)).join('-')
-          return script(scripts.listDelete, ...read, 'parker:deleted:' + marker)
+          return script(scripts.listDelete, key, ...read, 'parker:deleted:' + marker)
         },
         read,
       )
@@ -173,6 +172,79 @@ export function parse(
   return found.every((item) => item !== undefined) ? found : undefined
 }
 
+const script = (source: string, key: string, ...args: string[]) => [
+  'EVAL',
+  source,
+  '1',
+  key,
+  ...args,
+]
+
+/** Sends a change, and explains a failed script. */
+async function request({ send, config }: Context, args: string[]): Promise<unknown> {
+  try {
+    return await send({ type: 'command', args })
+  } catch (error) {
+    if (args[0] !== 'EVAL') throw error
+    const message = error instanceof Error ? error.message : String(error)
+    throw Error(format(labels(config, keyLabels).scriptFailed, { error: message }))
+  }
+}
+
+/** Adds an entry to a key that still exists, without replacing one that is there. */
+export function addEntry(
+  ctx: Context,
+  { key, kind, reload }: { key: string; kind: Collection; reload: () => Promise<void> },
+  draft: string[] = [],
+  problem = '',
+) {
+  const l = labels(ctx.config, keyLabels)
+  const names = {
+    list: [l.value],
+    hash: [l.field, l.value],
+    set: [l.member],
+    zset: [l.score, l.member],
+    stream: [l.field, l.value],
+  }[kind]
+  const form = el('div')
+  const boxes = names.map((name, i) => input(name, draft[i]))
+  form.append(...boxes)
+  if (problem) {
+    const alert = el('p', problem)
+    alert.setAttribute('role', 'alert')
+    form.append(alert)
+  }
+  dialog(ctx, format(l.entryTitle, { type: l[kind] }), form, async () => {
+    const values = boxes.map((box) => box.value)
+    const [first, second] = values
+    const args = {
+      list: ['RPUSHX', key, first],
+      hash: script(scripts.hashAdd, key, first, second),
+      set: script(scripts.setAdd, key, first),
+      zset: script(scripts.zsetAdd, key, second, first),
+      stream: ['XADD', key, 'NOMKSTREAM', '*', first, second],
+    }[kind]
+    try {
+      const reply = await request(ctx, args)
+      // RPUSHX replies with 0 and XADD with null when there is no key.
+      if (kind === 'list' || kind === 'stream') {
+        if (reply == null || reply === 0 || reply === '0') throw Error(l.keyGone)
+      } else if (reply === 'missing') throw Error(l.keyGone)
+      else if (reply === 'exists') throw Error(kind === 'hash' ? l.fieldExists : l.memberExists)
+      else if (reply === 'score') throw Error(l.invalidScore)
+      else if (reply !== 'ok') throw Error(format(l.scriptFailed, { error: String(reply) }))
+    } catch (error) {
+      // The dialog closes before the request, so offer the draft again.
+      const message = error instanceof Error ? error.message : String(error)
+      addEntry(ctx, { key, kind, reload }, values, message)
+      await reload()
+      ctx.fail(error)
+      return
+    }
+    await reload()
+  })
+}
+
 type View = {
   key: string
   kind: Collection
@@ -190,22 +262,14 @@ export function entryView(
   ctx: Context,
   { key, kind, entries, draw, reload, removed, focus }: View,
 ): HTMLElement[] {
-  const { send, config, run } = ctx
+  const { config, run } = ctx
   const l = labels(config, keyLabels)
   const writable = !config.features?.readOnly
   if (!entries.length) return [el('p', l.noEntries)]
 
   async function write(args: string[]) {
-    const atomic = args[0] === 'EVAL'
-    let reply: unknown
-    try {
-      reply = await send({ type: 'command', args })
-    } catch (error) {
-      if (!atomic) throw error
-      const message = error instanceof Error ? error.message : String(error)
-      throw Error(format(l.scriptFailed, { error: message }))
-    }
-    if (!atomic) {
+    const reply = await request(ctx, args)
+    if (args[0] !== 'EVAL') {
       if (!Number(reply)) throw Error(l.entryGone)
     } else if (reply === 'missing') throw Error(l.entryGone)
     else if (reply === 'changed') throw Error(l.entryChanged)

@@ -64,18 +64,19 @@ Redis and Valkey accept one argument array. Return the native JSON-compatible re
 
 The key browser sends these commands. A host that restricts commands has to allow those for the actions it offers. Reading uses `SCAN`, `TYPE`, `TTL`, `GET`, `HSCAN`, `SSCAN`, `LRANGE`, `ZRANGE` with `WITHSCORES` and `XRANGE`. In a writable workspace, showing a list also sends `LLEN`.
 
-| Action                                                                | Commands                                |
-| --------------------------------------------------------------------- | --------------------------------------- |
-| New string, edit string                                               | `SET`                                   |
-| Expiry                                                                | `EXPIRE`, `PERSIST`                     |
-| Rename and delete a key                                               | `RENAMENX`, `DEL`                       |
-| Add an entry                                                          | `RPUSH`, `HSET`, `SADD`, `ZADD`, `XADD` |
-| Delete a set member or stream entry                                   | `SREM`, `XDEL`                          |
-| Edit an entry; delete a hash field, list element or sorted set member | `EVAL`                                  |
+| Action                                                                | Commands                           |
+| --------------------------------------------------------------------- | ---------------------------------- |
+| New string, edit string                                               | `SET`                              |
+| Expiry                                                                | `EXPIRE`, `PERSIST`                |
+| Rename and delete a key                                               | `RENAMENX`, `DEL`                  |
+| Add a list element or stream entry                                    | `RPUSHX`, `XADD` with `NOMKSTREAM` |
+| Add a hash field, set member or sorted set member                     | `EVAL`                             |
+| Delete a set member or stream entry                                   | `SREM`, `XDEL`                     |
+| Edit an entry; delete a hash field, list element or sorted set member | `EVAL`                             |
 
 The console sends whatever you enter in it.
 
-`EVAL` compares the entry with what was read and writes in one atomic step, which single commands cannot do. Its [scripts](../src/features/key-scripts.ts) are fixed text with one key in `KEYS`, and take every value from `ARGV`. They run `HGET`, `HSET`, `HDEL`, `HPEXPIRETIME`, `HPEXPIREAT`, `LLEN`, `LINDEX`, `LSET`, `LREM`, `SISMEMBER`, `SADD`, `SREM`, `ZSCORE`, `ZADD` and `ZREM`, so an ACL must allow these too. Grant all of them together. A script stops at a refused command and does not undo its earlier writes, so a script with a second writing command first runs it where it changes nothing, and a refusal leaves the key as it was. `HPEXPIRETIME` and `HPEXPIREAT` restore a field expiry after `HSET`; servers that do not know them, such as Valkey 8.1, have none to restore. If `EVAL` is refused, the editor keeps the draft and shows the error of the host. Return replies of the scripts as they are: `ok`, `missing`, `changed` or `exists`.
+Adding never creates a key, so an expired or deleted one stays gone, and it replaces no field or member. `EVAL` checks the key and the entry, or compares the entry with what was read, and writes in one atomic step, which single commands cannot do. Its [scripts](../src/features/key-scripts.ts) are fixed text with one key in `KEYS`, and take every value from `ARGV`. They run `EXISTS`, `HEXISTS`, `HGET`, `HSET`, `HDEL`, `HPEXPIRETIME`, `HPEXPIREAT`, `LLEN`, `LINDEX`, `LSET`, `LREM`, `SISMEMBER`, `SADD`, `SREM`, `ZSCORE`, `ZADD` and `ZREM`, so an ACL must allow these too. Grant all of them together. A script stops at a refused command and does not undo its earlier writes, so a script with a second writing command first runs it where it changes nothing, and a refusal leaves the key as it was. `HPEXPIRETIME` and `HPEXPIREAT` restore a field expiry after `HSET`; servers that do not know them, such as Valkey 8.1, have none to restore. If `EVAL` is refused, the editor keeps the draft and shows the error of the host. Return replies of the scripts as they are: `ok`, `missing`, `changed`, `exists` or `score`.
 
 Values travel as JSON strings, so bytes that are not UTF-8 cannot be preserved. Return them decoded with replacement characters and Parker leaves those entries unchanged. Return sorted set scores as strings: JSON has no number for `inf`.
 

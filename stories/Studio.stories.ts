@@ -117,8 +117,8 @@ export const ExpiredKey: Story = {
   },
 }
 
-// One hash, whose field another client changes before it is saved.
-function hashStudio(mode: Args['mode'], readOnly: boolean) {
+// One hash, whose script refuses a change: the field was changed elsewhere, or one to add exists.
+function hashStudio(mode: Args['mode'], readOnly: boolean, refusal = 'changed') {
   const studio = document.createElement('parker-studio')
   studio.style.height = 'calc(100vh - 2rem)'
   studio.config = {
@@ -130,7 +130,7 @@ function hashStudio(mode: Args['mode'], readOnly: boolean) {
       if (command === 'SCAN') return ['0', ['user:1']]
       if (command === 'TYPE') return 'hash'
       if (command === 'TTL') return 600
-      if (command === 'EVAL') return 'changed'
+      if (command === 'EVAL') return refusal
       return ['0', ['name', 'Forest', 'bio', `<b>Plain text</b> ${'long '.repeat(200)}`]]
     },
   }
@@ -149,6 +149,28 @@ export const ChangedEntry: Story = {
       })
     ;(await find('main [data-at="0:1"]')).dispatchEvent(new MouseEvent('dblclick'))
     ;(await find<HTMLTextAreaElement>('dialog textarea[aria-label="Value"]')).value = 'Meadow'
+    ;(await find('dialog .primary')).click()
+  },
+}
+export const TakenField: Story = {
+  args: { dialect: 'redis', mode: 'dark' },
+  render: ({ mode }) => hashStudio(mode, false, 'exists'),
+  async play({ canvasElement }) {
+    const root = canvasElement.querySelector('parker-studio')?.shadowRoot
+    const find = (selector: string, text = '') =>
+      waitFor(() => {
+        const found = Array.from(root?.querySelectorAll<HTMLElement>(selector) ?? []).find(
+          (node) => !text || node.textContent === text,
+        )
+        if (!found) throw Error(`Waiting for ${selector}`)
+        return found
+      })
+    ;(await find('main button', 'Add entry')).click()
+    for (const [label, text] of [
+      ['Field', 'name'],
+      ['Value', 'Meadow'],
+    ])
+      ((await find(`dialog input[aria-label="${label}"]`)) as HTMLInputElement).value = text
     ;(await find('dialog .primary')).click()
   },
 }

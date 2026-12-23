@@ -69,6 +69,9 @@ export function sqlHost(setup: string) {
 
 type Entry = { type: string; value: unknown; ttl: number }
 
+const number = (score: string) =>
+  score ? Number(score.replace(/inf(inity)?$/i, 'Infinity')) : Number.NaN
+
 /**
  * Runs the change scripts of the key browser in JavaScript, recognized by their exact text. The
  * real scripts run against Redis and Valkey in the key integration suite.
@@ -85,6 +88,14 @@ function evaluate(keys: Map<string, Entry>, script: string, key: string, args: s
   function done() {
     // A collection without entries is no key.
     if (!values.length) keys.delete(key)
+    return 'ok'
+  }
+  if (script === scripts.hashAdd || script === scripts.setAdd || script === scripts.zsetAdd) {
+    if (!entry) return 'missing'
+    if (script === scripts.zsetAdd && Number.isNaN(number(second))) return 'score'
+    const step = script === scripts.setAdd ? 1 : 2
+    if (values.some((value, i) => i % step === 0 && value === first)) return 'exists'
+    values.push(...args)
     return 'ok'
   }
   if (script === scripts.hashSet || script === scripts.hashDelete) {
@@ -117,7 +128,6 @@ function evaluate(keys: Map<string, Entry>, script: string, key: string, args: s
     return done()
   }
   if (script === scripts.zsetSet || script === scripts.zsetDelete) {
-    const number = (score: string) => Number(score.replace(/inf(inity)?$/i, 'Infinity'))
     const at = pair()
     if (at < 0) return 'missing'
     if (number(values[at + 1]) !== number(second)) return 'changed'
@@ -157,6 +167,16 @@ export function keyHost(entries: Record<string, Entry>) {
         return (entry?.value as string[] | undefined)?.slice(+value, +options[0] + 1) ?? []
       case 'ZRANGE':
         return (entry?.value as string[] | undefined)?.slice(+value * 2, +options[0] * 2 + 2) ?? []
+      case 'RPUSHX':
+        return entry ? (entry.value as string[]).push(value) : 0
+      case 'XADD': {
+        if (value !== 'NOMKSTREAM') throw Error('Unsupported XADD')
+        if (!entry) return null
+        const items = entry.value as [string, string[]][]
+        const id = `${items.length + 1}-0`
+        items.push([id, options.slice(1)])
+        return id
+      }
       case 'LLEN':
         return (entry?.value as string[] | undefined)?.length ?? 0
       case 'SREM':

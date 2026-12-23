@@ -218,6 +218,72 @@ async function editsEntries(page: Page, command: Command, fieldExpiry: boolean) 
   expect(command('EXISTS', 'edit-stream')).toBe(0)
 }
 
+/** Adds to fresh collections, and refuses what exists and keys that are gone. */
+async function addsEntries(page: Page, command: Command) {
+  // Every key of the edits has expired or been deleted by now.
+  expect(command('EVAL', collections, '0')).toBe(1)
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  const box = (name: string) => dialog.getByRole('textbox', { name, exact: true })
+  const alert = dialog.getByRole('alert')
+  const state = (key: string) => [command('DUMP', key), command('PEXPIRETIME', key)]
+  async function add(values: Record<string, string>) {
+    await click('Add entry')
+    for (const [name, text] of Object.entries(values)) await box(name).fill(text)
+    await click('Save')
+  }
+  async function refused(key: string, values: Record<string, string>, message: string) {
+    const before = state(key)
+    await add(values)
+    await expect(alert).toContainText(message)
+    for (const [name, text] of Object.entries(values)) await expect(box(name)).toHaveValue(text)
+    expect(state(key)).toEqual(before)
+    await click('Cancel')
+  }
+  const additions: [string, Record<string, string>, Record<string, string>?][] = [
+    ['edit-hash', { Field: 'added', Value: 'v' }, { Field: 'name', Value: 'v' }],
+    ['edit-list', { Value: 'added' }],
+    ['edit-set', { Member: 'added' }, { Member: 'only' }],
+    ['edit-zset', { Score: '-inf', Member: 'added' }, { Score: '1', Member: 'low' }],
+    ['edit-stream', { Field: 'field', Value: 'added' }],
+  ]
+  for (const [key, values, taken] of additions) {
+    await click(key)
+    await expect(page.locator('main strong')).toHaveText(key)
+    if (taken) await refused(key, taken, 'already exists')
+    const expiry = command('PEXPIRETIME', key)
+    const before = command('DUMP', key)
+    await add(values)
+    await expect(dialog).toHaveCount(0)
+    await expect.poll(() => command('DUMP', key)).not.toEqual(before)
+    expect(command('PEXPIRETIME', key)).toBe(expiry)
+  }
+  await click('edit-zset')
+  await expect(page.locator('main strong')).toHaveText('edit-zset')
+  for (const score of ['', 'many', 'nan', '1,5'])
+    await refused('edit-zset', { Score: score, Member: 'bad' }, 'score must be a number')
+  for (const [member, score, stored] of [
+    ['plus', '+inf', 'inf'],
+    ['exponent', '1e3', '1000'],
+  ]) {
+    await add({ Score: score, Member: member })
+    await expect.poll(() => command('ZSCORE', 'edit-zset', member)).toBe(stored)
+  }
+  // A key that expired while the dialog was open is not created again.
+  for (const [key, values] of additions) {
+    await click(key)
+    await expect(page.locator('main strong')).toHaveText(key)
+    await click('Add entry')
+    for (const [name, text] of Object.entries(values)) await box(name).fill(text)
+    command('PEXPIRE', key, '1')
+    await expect.poll(() => command('EXISTS', key)).toBe(0)
+    await click('Save')
+    await expect(alert).toContainText('no longer exists')
+    expect(command('EXISTS', key)).toBe(0)
+    await click('Cancel')
+  }
+}
+
 /** A script stopped by the ACL at any of its commands must leave the key as it was. */
 function refusesWhole(command: Command, restricted: Command, fieldExpiry: boolean) {
   const key = 'acl'
@@ -256,10 +322,24 @@ function refusesWhole(command: Command, restricted: Command, fieldExpiry: boolea
     command('ACL', 'SETUSER', 'limited', '+@all')
     expect(restricted('EVAL', script, '1', key, ...args)).toBe('ok')
   }
+  for (const [script, args, make, written] of [
+    [scripts.hashAdd, ['c', '3'], hash, 'hset'],
+    [scripts.setAdd, ['c'], set, 'sadd'],
+    [scripts.zsetAdd, ['c', '3'], zset, 'zadd'],
+  ] as const) {
+    command('DEL', key)
+    make()
+    const before = state()
+    command('ACL', 'SETUSER', 'limited', 'reset', 'on', '>pw', '~*', '+@all', '-' + written)
+    expect(String(restricted('EVAL', script, '1', key, ...args)).toLowerCase()).toMatch(
+      /acl|permission|noperm/,
+    )
+    expect(state()).toEqual(before)
+  }
   // Without a rename, a sorted set edit needs no ZREM.
   command('DEL', key)
   zset()
-  command('ACL', 'SETUSER', 'limited', '-zrem')
+  command('ACL', 'SETUSER', 'limited', 'reset', 'on', '>pw', '~*', '+@all', '-zrem')
   expect(restricted('EVAL', scripts.zsetSet, '1', key, 'a', '1', 'a', '5')).toBe('ok')
   command('DEL', key)
 }
@@ -426,6 +506,7 @@ for (const [dialect, image, cli] of [
       await click('Save')
       await expect(page.getByRole('alert')).toContainText('no longer exists')
       await editsEntries(page, command, dialect === 'redis')
+      await addsEntries(page, command)
       refusesWhole(command, restricted, dialect === 'redis')
     } finally {
       docker('rm', '-f', '-v', id)

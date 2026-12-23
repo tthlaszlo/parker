@@ -541,3 +541,76 @@ for (const type of ['hash', 'set']) {
     expect(errors).toEqual([])
   })
 }
+
+// The boxes to fill, then what a new entry and one that is there look like.
+const additions = [
+  ['hash', ['Field', 'Value'], ['team', 'core'], ['name', 'other'], 'field already exists'],
+  ['list', ['Value'], ['fourth'], undefined, ''],
+  ['set', ['Member'], ['red'], ['blue'], 'member already exists'],
+  ['stream', ['Field', 'Value'], ['event', 'reopened'], undefined, ''],
+  ['zset', ['Score', 'Member'], ['7', 'new'], ['7', 'low'], 'member already exists'],
+] as const
+
+async function add(page: Page, names: readonly string[], values: readonly string[]) {
+  await click(page, 'Add entry')
+  for (const [i, name] of names.entries()) await box(page, name).fill(values[i])
+  await click(page, 'Save')
+}
+
+test('adds entries without replacing one or losing the expiry', async ({ page }) => {
+  const entries = samples()
+  for (const entry of Object.values(entries)) entry.ttl = 600
+  const { host, value } = await open(page, entries)
+  for (const [key, names, fresh, taken, message] of additions) {
+    await click(page, key)
+    await expect(main(page).locator('strong')).toHaveText(key)
+    const rows = await main(page).getByRole('grid').getAttribute('aria-rowcount')
+    if (taken) {
+      await add(page, names, taken)
+      await expect(alert(page)).toContainText(message)
+      for (const [i, name] of names.entries()) await expect(box(page, name)).toHaveValue(taken[i])
+      await click(page, 'Cancel')
+      expect(value(key)).toEqual(samples()[key].value)
+    }
+    await add(page, names, fresh)
+    await expect(main(page).getByRole('grid')).toHaveAttribute(
+      'aria-rowcount',
+      String(Number(rows) + 1),
+    )
+    await expect(dialog(page)).toHaveCount(0)
+    expect(host.keys.get(key)?.ttl).toBe(600)
+  }
+})
+
+test('does not recreate a key that is gone when adding to it', async ({ page }) => {
+  const { host, commands } = await open(page, samples())
+  for (const [key, names, fresh] of additions) {
+    await click(page, key)
+    await expect(main(page).locator('strong')).toHaveText(key)
+    await click(page, 'Add entry')
+    for (const [i, name] of names.entries()) await box(page, name).fill(fresh[i])
+    host.keys.delete(key)
+    await click(page, 'Save')
+    await expect(alert(page)).toContainText('no longer exists')
+    for (const [i, name] of names.entries()) await expect(box(page, name)).toHaveValue(fresh[i])
+    await expect(main(page)).toContainText('Unavailable key · none')
+    // Saving the kept draft again is refused as well.
+    await click(page, 'Save')
+    await expect(alert(page)).toContainText('no longer exists')
+    expect(host.keys.has(key)).toBe(false)
+    await click(page, 'Cancel')
+  }
+  expect(commands.filter(([name]) => ['RPUSH', 'HSET', 'SADD', 'ZADD'].includes(name))).toEqual([])
+})
+
+test('refuses a score that is not a number', async ({ page }) => {
+  const { value } = await open(page, samples())
+  await click(page, 'zset')
+  for (const score of ['', 'many', 'nan']) {
+    await add(page, ['Score', 'Member'], [score, 'new'])
+    await expect(alert(page)).toContainText('score must be a number')
+    await expect(box(page, 'Member')).toHaveValue('new')
+    await click(page, 'Cancel')
+  }
+  expect(value('zset')).toEqual(samples().zset.value)
+})

@@ -78,6 +78,8 @@ In Redis and Valkey, the sidebar lists keys by prefix. A string is shown as text
 
 Open an entry with a double-click, or with Enter on a focused cell, to read its full values. Outside read-only mode you can change a hash value, a list element, a set member, or a sorted set member and its score, and press **Save**. Choose **Delete** and confirm to remove an entry. Stream entries cannot be edited, only deleted. Removing the last entry also removes the key, except for streams.
 
+**Add entry** adds to the key on screen. Nothing is added if the key is gone, or if the hash field or the set or sorted set member already exists; the dialog then keeps what you typed. Use the entry itself to change it.
+
 Nothing is written if the entry has changed or is gone since it was read, or if the new set or sorted set member already exists. For lists, a change in the length or in the neighboring elements also counts, since lists identify elements only by position. Saving again does not override the newer data: cancel and open the entry again. Lists of identical elements can still hide a shift when other clients remove and add the same number of elements.
 
 Saving keeps the expiry of the key and, on servers that support it, of a hash field. Entries with binary data, and list elements next to them, can be read but not changed, because text cannot hold it. Entries whose line breaks the editor would alter can only be deleted.

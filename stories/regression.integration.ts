@@ -125,6 +125,17 @@ test('studio / changed key entry keeps the draft', async ({ page }) => {
   await expect(page.getByRole('gridcell').nth(1)).toHaveText('Forest')
 })
 
+test('studio / refused key entry keeps the draft', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--taken-field&viewMode=story')
+  const dialog = page.getByRole('dialog', { name: 'Add hash entry' })
+  await expect(dialog.getByRole('alert')).toContainText('The field already exists')
+  await expect(dialog.getByRole('textbox', { name: 'Field' })).toHaveValue('name')
+  await expect(dialog.getByRole('textbox', { name: 'Value' })).toHaveValue('Meadow')
+  await dialog.getByText('Cancel').click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('gridcell').nth(1)).toHaveText('Forest')
+})
+
 test('studio / read-only key entries', async ({ page }) => {
   await page.goto('/iframe.html?id=parker-studio--read-only-entries&viewMode=story')
   const studio = page.locator('parker-studio')

@@ -12,7 +12,7 @@ import {
 } from '../core/ui'
 import { format, labels } from '../messages'
 import { keyLabels } from '../messages/keys'
-import { type Collection, entryView, parse } from './key-entries'
+import { addEntry, type Collection, entryView, parse } from './key-entries'
 export const commands = {
   string: ['GET'],
   list: ['LRANGE', '0', '99'],
@@ -251,28 +251,7 @@ export async function mount(ctx: Context) {
       if (kind === 'string') tools.append(button(l.edit, () => editString(show(value))))
       else
         tools.append(
-          button(l.addEntry, () => {
-            const fields: Record<string, string[]> = {
-              list: ['RPUSH', l.value],
-              hash: ['HSET', l.field, l.value],
-              set: ['SADD', l.member],
-              zset: ['ZADD', l.score, l.member],
-              stream: ['XADD', l.field, l.value],
-            }
-            const [command, ...labels] = fields[type],
-              form = el('div'),
-              boxes = labels.map((title) => input(title))
-            form.append(...boxes)
-            dialog(ctx, format(l.entryTitle, { type: l[kind] }), form, async () => {
-              await cmd(
-                command,
-                key,
-                ...(type === 'stream' ? ['*'] : []),
-                ...boxes.map((e) => e.value),
-              )
-              await update(key)
-            })
-          }),
+          button(l.addEntry, () => addEntry(ctx, { key, kind, reload: () => update(key) })),
         )
     }
     main.replaceChildren(tools)
