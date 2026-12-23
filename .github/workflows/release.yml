@@ -1,0 +1,103 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check the tag, version and changelog
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "::error::The tagged commit is not on main."
+            exit 1
+          }
+          mkdir release
+          node scripts/release.mjs notes "$GITHUB_REF_NAME" > release/notes.md
+      - run: npm install --global pnpm@12.25.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      # Pull ahead, so downloads do not count against the test timeouts.
+      - run: |
+          for image in mariadb:11.4 mysql:8.4 postgres:17-alpine redis:7.4-alpine valkey/valkey:8.1-alpine; do
+            docker pull --quiet "$image"
+          done
+      - run: pnpm test:sql
+      - run: pnpm test:keys
+      # Last, so the archive holds the build that passed.
+      - run: pnpm check
+      - run: npm pack --pack-destination release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: release
+          if-no-files-found: error
+
+  npm:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+      # Skips a version that is already published from this exact archive, so a run can be repeated.
+      - name: Publish the tested archive
+        run: |
+          archive=$(ls release/*.tgz)
+          spec=$(tar -xOzf "$archive" package/package.json | jq -r '"\(.name)@\(.version)"')
+          local="sha512-$(openssl dgst -sha512 -binary "$archive" | base64 -w0)"
+          if published=$(npm view "$spec" dist.integrity --userconfig /dev/null 2> error.log); then
+            :
+          elif grep -q E404 error.log; then
+            published=
+          else
+            cat error.log
+            exit 1
+          fi
+          if [ -z "$published" ]; then
+            npm publish "./$archive" --access public
+          elif [ "$published" = "$local" ]; then
+            echo "$spec is already published from this archive."
+          else
+            echo "::error::$spec is already published from a different archive."
+            exit 1
+          fi
+
+  github:
+    needs: npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+      - run: gh release create "$GITHUB_REF_NAME" release/*.tgz --verify-tag --title "$GITHUB_REF_NAME" --notes-file release/notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

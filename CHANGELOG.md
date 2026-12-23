@@ -34,4 +34,13 @@
 - Added visual table and view forms with SQL previews and explicit confirmation.
 - Added the Parker custom element, sample playground and typed transport API.
 - Added SQL browsing, row editing, a query console and data transfer tools.
+- Added filters that combine conditions with **and** or **or**, search columns by name and offer declared enum values.
+- Added multi-column sorting, a column picker to reorder or hide fields, and an editable page range.
+- Added inline drafts for cell edits and rectangular TSV pastes, saved per row with failed rows kept for correction.
+- Marked foreign keys in the grid and previewed related rows inline.
+- Added **Structure** with columns, constraints, indexes, incoming references and a DDL preview for PostgreSQL, MySQL and MariaDB, plus row security and policies for PostgreSQL.
+- Added reviewed schema changes for creating indexes, adding constraints and generated columns, renaming tables, and dropping or truncating one or more tables.
+- Added CSV import with a review step, optional table creation and cancellation.
+- Added console snippets with folders, SQL file import and optional host storage, along with **Run all**, **Explain** and separate result tabs with timings and row counts.
+- Added optional table disk usage, including indexes, to the sidebar.
 - Added key browsing, command execution and expiry controls.

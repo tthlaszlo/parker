@@ -5,7 +5,10 @@
   "type": "module",
   "license": "MIT",
   "description": "A lightweight, embeddable database studio for web applications.",
-  "repository": "github:tthlaszlo/parker",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tthlaszlo/parker.git"
+  },
   "packageManager": "pnpm@12.25.1",
   "files": [
     "dist/*.js",
@@ -34,6 +37,7 @@
     "test:keys": "PARKER_KEYS_TEST=1 playwright test --workers=1",
     "test:sql": "PARKER_SQL_TEST=1 playwright test --workers=1",
     "test:e2e": "pnpm build && playwright test",
+    "release:prepare": "node scripts/release.mjs prepare",
     "size": "node tests/size.mjs",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm size && playwright test && node tests/package.mjs && pnpm test:storybook",
     "test:package": "pnpm build && node tests/package.mjs",

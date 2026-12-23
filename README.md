@@ -20,9 +20,6 @@ Explore tables, edit records, run queries and inspect keys without leaving your 
 
 Parker runs in the browser as a custom element, `<parker-studio>`. Your application owns the database connection, credentials and permissions. Connect the element to a single HTTP endpoint or supply callbacks for your existing API.
 
-> [!NOTE]
-> The first npm release is in preparation. Until it is published, use the playground or install a [locally built package](#install-the-package).
-
 ## Why Parker
 
 - **Works with any framework.** Use it in plain HTML, React, Vue, Angular or Svelte. Each instance has its own Shadow DOM and state.
@@ -81,18 +78,11 @@ Set `VITE_PARKER_ENDPOINT` in `playground/.env.local` and restart Vite. Use a di
 
 ### Install the package
 
-Build the archive in the Parker checkout after installing the development dependencies.
-
 ```sh
-pnpm build
-npm pack --pack-destination ..
+npm install @tthlaszlo/db-studio
 ```
 
-Then install it in your application.
-
-```sh
-npm install /path/to/tthlaszlo-db-studio-0.1.0.tgz
-```
+See the [changelog](https://github.com/tthlaszlo/parker/blob/main/CHANGELOG.md) for what each version contains.
 
 Import the package in your browser entry point and set `config` as a JavaScript property.
 
