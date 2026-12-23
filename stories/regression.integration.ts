@@ -396,6 +396,15 @@ test('grid / foreign key keeps selection and virtual row offsets', async ({ page
   await page.keyboard.press('Escape')
   await expect(panel).toHaveCount(0)
   await expect(toggle(1)).toBeFocused()
+  // Only the trigger in the focused cell is a Tab stop.
+  await expect(grid.locator('.resolve[tabindex="0"]')).toHaveCount(1)
+  await page.keyboard.press('Shift+Tab')
+  const cell = grid.locator('[data-at="0:3"]')
+  await expect(cell).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(grid.locator('[data-at="1:3"]')).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(toggle(2)).toBeFocused()
 })
 
 test('studio / read-only foreign key preview and navigation', async ({ page }) => {
@@ -698,6 +707,25 @@ for (const state of ['cell-tools', 'cell-tools-dark', 'read-only']) {
     await expect(edit).toHaveCount(0)
     await page.mouse.move(0, 0)
     await expect(page.locator('.cell-tools')).toHaveCSS('opacity', '0')
+  })
+}
+
+for (const state of ['cell-tools', 'read-only']) {
+  test(`studio / cell keyboard / ${state}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=parker-studio--${state}&viewMode=story`)
+    const cells = page.getByRole('gridcell')
+    await expect(cells.first()).toBeVisible()
+    await cells.first().focus()
+    await page.keyboard.press('ArrowRight')
+    await expect(cells.nth(1)).toBeFocused()
+    await expect(page.locator('[data-at][tabindex="0"]')).toHaveCount(1)
+    await page.keyboard.press('Enter')
+    // Writable tables open the inline editor, read-only ones the record form.
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.locator('.inline-editor')).toHaveCount(state === 'read-only' ? 0 : 1)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(cells.nth(1)).toBeFocused()
   })
 }
 

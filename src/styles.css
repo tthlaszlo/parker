@@ -336,6 +336,7 @@ svg {
   vertical-align: middle;
 }
 button:focus-visible,
+.cell:focus-visible,
 input:focus-visible,
 select:focus-visible {
   outline: 2px solid currentColor;

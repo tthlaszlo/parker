@@ -86,7 +86,9 @@ export function inline(
       !(target instanceof Element) ||
       controls.contains(target) ||
       menu.contains(target) ||
-      target.closest('dialog, .cell-tools')
+      target.closest('dialog, .cell-tools') ||
+      // Enter on a cell opens its editor, also while other drafts are pending.
+      (!saving && view.contains(target) && target.matches('[role="gridcell"]'))
     )
       return
     if (
@@ -211,7 +213,13 @@ export function inline(
       anchor,
     )
     const popup = content.closest('dialog')
-    popup?.addEventListener('close', () => lifetime.abort())
+    popup?.addEventListener('close', () => {
+      lifetime.abort()
+      // A repaint may have replaced the cell, so keyboard navigation returns to its new copy.
+      view
+        .querySelector<HTMLElement>(`[data-at="${row}:${column}"]`)
+        ?.focus({ preventScroll: true })
+    })
     save = popup?.querySelector<HTMLButtonElement>('.primary')
     if (save) save.disabled = true
     content.onkeydown = (event) => {

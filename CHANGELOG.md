@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added keyboard navigation to the data grid, including query results. The cells are now one Tab stop: arrow keys, Home, End, Ctrl/⌘+Home, Ctrl/⌘+End, Page Up and Page Down move between them, and Enter or F2 does what a double-click does. Tab moves to the buttons of the focused cell and Shift+Tab to the row checkbox. **Keyboard shortcuts** lists the keys; translate them with the `moveCell`, `rowEnds`, `pageEnds`, `pageCells` and `editFocused` labels.
+
 ## 1.0.0 - 2026-12-23
 
 - Made the console controls easier to read. **Parameters (JSON)** sits below the editor with an example, **History** is a toolbar menu that shows the queries, and **Font size** and **Keybindings** have visible names.
