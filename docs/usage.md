@@ -28,6 +28,22 @@ Use the column picker to reorder or hide fields. Click column headers to build a
 
 With one or more rows selected, **Copy rows** puts them on the clipboard as TSV, CSV or JSON, and **Download rows** saves them as CSV, JSON or XLSX, with the visible columns in their current order. TSV pastes into spreadsheets.
 
+## Keyboard navigation
+
+**Keyboard navigation** works in table data, query results and other data grids. The cells are one Tab stop. Tab into the grid or click a cell, then use these keys.
+
+| Key                 | Action                                    |
+| ------------------- | ----------------------------------------- |
+| Arrow keys          | Move to the next cell                     |
+| Home / End          | First or last cell in the row             |
+| Ctrl/⌘ + Home / End | First or last cell on the loaded page     |
+| Page Up / Page Down | Move up or down by about a screen of rows |
+| Enter / F2          | Do what a double-click does               |
+
+Movement stops at the edges of the loaded page; use **Next** and **Previous** to page. In table data, Enter opens the inline editor on an editable cell, and focus returns to the cell when the editor closes. On other table cells it opens the record form, unless changes are waiting to be saved.
+
+Tab moves from the focused cell to its foreign key, edit and copy buttons and then out of the grid. Shift+Tab moves back to the checkbox of the row; press Space to select it.
+
 ## Inline editing
 
 **Inline editing** starts with a double-click, or with the pencil shown while pointing at a cell, on a non-key, non-automatic cell in a writable table with a complete primary key. The editor matches the column type, with the same controls as the record form. Use Shift+Enter for a newline in multiline text, Enter in an input to stage and Escape to cancel the current edit. **Stage change** is available once the value differs.

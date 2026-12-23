@@ -30,6 +30,7 @@ import {
   input,
   loading,
   menu,
+  refocus,
   select,
   show,
 } from '../core/ui'
@@ -494,7 +495,8 @@ export async function mount(workspace: Context) {
         ctx.config.onEvent?.('saved', { count: queries.length })
         await render()
       }
-      function openRecord(index?: number, editing = false) {
+      let editor: ReturnType<typeof import('./inline').inline> | undefined
+      function openRecord(index?: number, editing = false, at?: string) {
         run(async () => {
           const { recordDialog } = await import('../components/add-record')
           if (!(await allowed()) || !main.contains(filterButton)) return
@@ -514,6 +516,8 @@ export async function mount(workspace: Context) {
               for (const [j, name] of result.columns.entries()) initial.set(name, result.rows[0][j])
             }
           }
+          // Changes may have been staged, or another dialog opened, while the form was loading.
+          if (editor?.drafts.rows.size || ctx.root.querySelector('dialog[open]')) return
           recordDialog(
             ctx,
             label(t),
@@ -529,10 +533,19 @@ export async function mount(workspace: Context) {
             },
             render,
           )
+          returnTo(at)
         })
       }
-      function edit(index: number) {
-        if (editable && keyed(index)) return openRecord(index, true)
+      // A repaint may replace the cell that opened a dialog, which then loses the focus to return.
+      function returnTo(at?: string) {
+        if (!at) return
+        const popup = ctx.root.querySelector('dialog[open]')
+        popup?.addEventListener('close', () =>
+          refocus(() => view.querySelector(`[data-at="${at}"]`)),
+        )
+      }
+      function edit(index: number, at?: string) {
+        if (editable && keyed(index)) return openRecord(index, true, at)
         const form = el('div', '', 'stack')
         for (const [j, field] of columns.entries()) {
           const row = el('label', field)
@@ -542,6 +555,7 @@ export async function mount(workspace: Context) {
           form.append(row)
         }
         dialog(ctx, l.record, form, () => {}, l.close)
+        returnTo(at)
       }
       const actions = bar()
       function selection() {
@@ -745,7 +759,6 @@ export async function mount(workspace: Context) {
         pending.replaceWith(empty, footer)
         return
       }
-      let editor: ReturnType<typeof import('./inline').inline> | undefined
       const definitions = visible.map((name) => fieldFromColumn(meta[fields.indexOf(name)]))
       const writable = (i: number, j: number) =>
         displayed[i]?.[j] !== undefined &&
@@ -797,7 +810,7 @@ export async function mount(workspace: Context) {
         draft: (i, j) => editor?.drafts.rows.get(i)?.get(visible[j]),
         edit: (i, j, anchor) => {
           if (!writable(i, j)) {
-            if (!editor?.drafts.rows.size) edit(i)
+            if (!editor?.drafts.rows.size) edit(i, anchor.dataset.at)
             return
           }
           activate(i, j, anchor, 'edit')

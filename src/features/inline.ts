@@ -1,6 +1,6 @@
 import { arrayItems, fieldEditor } from '../components/field-editor'
 import css from '../components/field-editor.css?inline'
-import { bar, button, type Context, dialog, el, show } from '../core/ui'
+import { bar, button, type Context, dialog, el, refocus, show } from '../core/ui'
 import type { Field } from '../dialects/fields'
 import { format, labels } from '../messages'
 import { inlineLabels } from '../messages/inline'
@@ -86,7 +86,9 @@ export function inline(
       !(target instanceof Element) ||
       controls.contains(target) ||
       menu.contains(target) ||
-      target.closest('dialog, .cell-tools')
+      target.closest('dialog, .cell-tools') ||
+      // Enter on a cell opens its editor, also while other drafts are pending.
+      (!saving && view.contains(target) && target.matches('[role="gridcell"]'))
     )
       return
     if (
@@ -211,7 +213,11 @@ export function inline(
       anchor,
     )
     const popup = content.closest('dialog')
-    popup?.addEventListener('close', () => lifetime.abort())
+    popup?.addEventListener('close', () => {
+      lifetime.abort()
+      // A repaint may have replaced the cell, so keyboard navigation returns to its new copy.
+      refocus(() => view.querySelector(`[data-at="${row}:${column}"]`))
+    })
     save = popup?.querySelector<HTMLButtonElement>('.primary')
     if (save) save.disabled = true
     content.onkeydown = (event) => {

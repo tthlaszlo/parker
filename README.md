@@ -188,7 +188,7 @@ Install Chromium once with `pnpm exec playwright install chromium`. To use an in
 
 ## Roadmap
 
-Next up are broader visual schema editing, collection editing and keyboard navigation.
+Next up are broader visual schema editing and collection editing.
 
 ## Contributing
 

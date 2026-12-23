@@ -1055,7 +1055,10 @@ test('cell buttons copy and edit inline, also with unsaved drafts and the keyboa
   await expect(page.locator('.cell-tools')).toHaveCSS('opacity', '1')
   await page.keyboard.press('Enter')
   await expect.poll(copied).toBe('1')
-  await page.keyboard.press('Tab')
+  // The cells are one Tab stop, so the arrows move on to the next cell.
+  await page.keyboard.press('Shift+Tab')
+  await expect(cells.first()).toBeFocused()
+  await page.keyboard.press('ArrowRight')
   await expect(cells.nth(1)).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(edit).toBeFocused()
