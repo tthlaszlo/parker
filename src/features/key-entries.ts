@@ -265,7 +265,7 @@ export function entryView(
   const { config, run } = ctx
   const l = labels(config, keyLabels)
   const writable = !config.features?.readOnly
-  if (!entries.length) return [el('p', l.noEntries)]
+  if (!entries.length) return [el('p', l.noBatchEntries)]
 
   async function write(args: string[]) {
     const reply = await request(ctx, args)

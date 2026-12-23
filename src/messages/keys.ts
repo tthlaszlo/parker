@@ -43,7 +43,7 @@ export const keyLabels = {
   lossyEntry: 'Binary data in or next to this entry prevents changing it here.',
   lineBreaks:
     'This entry has line breaks that the editor cannot keep, so it cannot be edited here.',
-  noEntries: 'No entries in this batch',
+  noBatchEntries: 'No entries in this batch',
   batch: 'Batch · {cursor}',
   firstBatch: 'First batch',
   nextBatch: 'Next batch',
