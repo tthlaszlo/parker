@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added the optional `catalogStore` host callbacks, which keep the table list and column details between visits. The sidebar then appears at once and the last table needs one request for its rows, while the catalog is read again and writes wait until it confirms what is shown. Off by default.
 - Opened tables visible in the sidebar with one request for the rows, by reading their columns in the background, at most 25 per request and 100 until the schema is loaded again. Hosts receive this extra read after the first rows and after scrolling or searching; set `features.columnPreload` to `false` to turn it off.
 - Returned from the console with one request for the rows, by keeping the table list of any size and the columns of opened tables in memory. A list still loading keeps loading in the console. Statements that may change the schema load both again, so tables created in the console appear at once. Refresh the schema to pick up changes made outside Parker.
 - Made the sidebar usable as soon as the first catalog page arrives, with the rest listed in the background behind a status line and a retry. The first table's columns are read along with the catalog, and the last opened table opens without waiting for the full list. Without `batchSizes.tables`, the pages after the first hold 100,000 tables.

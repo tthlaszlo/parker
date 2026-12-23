@@ -91,9 +91,20 @@ function checkTypes() {
   writeFileSync(
     join(cwd, 'app.ts'),
     `
-    import { ParkerStudio, type Config } from '${name}'
+    import {
+      ParkerStudio,
+      type CatalogScope,
+      type CatalogSnapshot,
+      type Config,
+    } from '${name}'
     const studio: ParkerStudio = document.createElement('parker-studio')
     const config: Config = { dialect: 'mysql', labels: { tables: { other: 'Tables' } } }
+    const stored: CatalogSnapshot = { version: 1, tables: [['shop', 'items', 'VIEW']], columns: [] }
+    const catalogStore: Config['catalogStore'] = {
+      load: async (_scope: CatalogScope) => stored,
+      save() {},
+    }
+    config.catalogStore = catalogStore
     studio.config = config
     // @ts-expect-error Unknown dialects must fail type checking.
     studio.config = { dialect: 'unknown' }

@@ -265,7 +265,7 @@ XLSX uses a separate download with text cells. Parker limits the uncompressed wo
 - To show the first table sooner, its columns are read while the catalog loads. For the first opened table the column statement picks the table with a subquery over `information_schema.tables` and returns two more fields, `owner_schema` and `owner_name`. The last opened table is read by name. If the first page did not list it, a catalog query filtered to that schema and name confirms it and is sent along with the first page. The adapter therefore receives up to three concurrent reads. Hosts may reject or ignore these reads: Parker then falls back to the ordinary ones without reporting an error.
 - To open further tables in one round trip, the columns of the tables visible in the sidebar are read in the background once the first rows are shown, and again after scrolling or searching pauses. One read covers at most 25 tables, as one `SELECT` over a `UNION ALL` of per-table column statements that also return `owner_schema`, `owner_name`, `column_position` and `column_total`. Only one runs at a time, none starts while a table is loading, and at most 100 tables are read until the schema is loaded again. Leaving the view cancels it, and so does opening a table it does not cover. The cancelled tables may be read again. These entries never push opened tables out of the 200 kept in memory. Tables with `batchSizes.columns` or more columns are left to the normal read. Opening a table whose columns are still on the way also reads them normally and uses whichever answers first. Nothing is read for a sidebar that is collapsed or outside the viewport, or for a hidden document. The statement uses a window function, so servers without them, such as MySQL 5.7, do not benefit. If a read fails or returns anything unexpected, nothing is reported and no more are sent until `reset()` or a new connection. Set `features.columnPreload` to `false` to turn this off, for example to spare the database or if the host limits which statements it accepts.
 - Use `onEvent` for ready and saved events, and `onError` to handle failures. Keep `keepAlive` off unless your framework temporarily detaches the element.
-- Filters, history and snippets are held in memory by default. Disconnecting normally aborts requests. Call `reset()` to discard session data.
+- Filters, history and snippets are held in memory by default. Disconnecting normally aborts requests. Call `reset()` to discard session data. The table list and column details persist only through a [`catalogStore`](#stored-catalog).
 - Existing-table CSV import accepts up to 1,000 data rows and 5 MB with a matching header. Values are strings.
 - Use Next batch to page through collection values. Enter commands as JSON arrays such as `["GET","app:theme"]`.
 
@@ -318,6 +318,53 @@ function snippetStore(userId: string): Config['snippetStore'] {
 ```
 
 Parker loads once on opening the console per session and saves a full snapshot on changes and selection. The snapshot contains `folders: string[]`, `snippets: { name: string, text: string }[]` and `active: string` (empty for the unnamed editor). Unsaved edits, parameters and history stay local. A missing ID or thrown storage error disables persistence for the session and displays a warning. Reset clears memory and reloads host data on next use. The host controls retention and access. Same-origin scripts can read local storage.
+
+### Stored catalog
+
+Without a store, every new studio reads the table list and the columns again before it shows them. With `catalogStore`, the sidebar of an SQL workspace appears at once and the last table needs one request for its rows. It is off by default, needs a unique nonempty `databaseId` per connection (without one the store is ignored), and Parker itself never writes to `localStorage` or IndexedDB.
+
+**Table and column names can be confidential.** The snapshot holds them, along with column types, defaults, enum values and foreign keys. It never holds rows, filters or queries. Defaults and enum values are text from the schema and may be sensitive themselves. A host may blank them before storing (`null` at indexes 3 and 7 of a row, and at 5 the native type, which lists MySQL enum values). Such a table is then read once more on the next visit, because its stored columns differ. Scope the storage to the signed-in user, keep it off shared devices or clear it on sign-out.
+
+```ts
+import type { CatalogScope, Config } from '@tthlaszlo/db-studio'
+
+function catalogStore(userId: string): Config['catalogStore'] {
+  const prefix = `parker-catalog:${encodeURIComponent(userId)}:`
+  const key = ({ dialect, databaseId }: CatalogScope) =>
+    prefix + JSON.stringify([dialect, databaseId])
+  return {
+    load(scope) {
+      const raw = localStorage.getItem(key(scope))
+      return raw === null ? undefined : JSON.parse(raw)
+    },
+    save(scope, snapshot) {
+      localStorage.setItem(key(scope), JSON.stringify(snapshot))
+    },
+  }
+}
+
+// On sign-out, after setting `studio.config = undefined`, which also stops later saves.
+function forgetCatalogs(userId: string) {
+  const prefix = `parker-catalog:${encodeURIComponent(userId)}:`
+  for (const name of Object.keys(localStorage))
+    if (name.startsWith(prefix)) localStorage.removeItem(name)
+}
+```
+
+`load` may return the snapshot or a promise for it, for example from IndexedDB. The catalog is requested without waiting for it, so a snapshot that arrives after the first catalog page is ignored, as is one with an unknown shape, version or size. Apply asynchronous saves in the order they were made. Keep the store object stable: assigning a `config` with another one starts a new session.
+
+The snapshot is JSON data:
+
+- `version: 1`.
+- `tables`: `[schema, name, kind]` per table, `kind` being `BASE TABLE`, `VIEW` or empty. Above 20,000 tables this is empty, so only the last table opens early.
+- `last`: the last opened table, in the same form.
+- `columns`: `{ schema, name, rows }` for at most 25 recently opened tables, the latest first. `rows` holds the fields of the column read.
+
+Expect about 40 bytes per table and 100 bytes per stored column: below 1 MB for 20,000 tables, plus some 60 kB for 25 tables of 25 columns. `localStorage` usually holds about 5 MB per origin.
+
+What is shown from the store is treated as unverified. The whole list and the columns of the open table are read as on any start. Removed tables disappear, new ones appear, and columns that differ replace the shown ones once no dialog is open, keeping sorting, filters and the selected rows that can still be told apart. A table that has become a view, or that the list no longer has, is opened again or left. Adding, editing, deleting, importing and schema actions need both the real columns and the whole list. One that has to wait says so, and is given up when the user clicks or types elsewhere. If either read fails, the next such action repeats it and nothing is written until it succeeds. Columns of other stored tables are read again when they are opened.
+
+Parker saves a full snapshot shortly after the list is complete and when opened tables change. It holds only a complete list. Columns stored earlier are kept while their table is listed and among the 25 opened last, although they are only checked when the table opens. The last save wins, also between two elements with the same scope. Before a statement that may change the schema, from the console, the schema editor or CSV table creation, the store gets an empty snapshot. **Refresh schema** and `refresh()` do not use the stored one. `reset()` and **Reset studio state** discard what Parker holds in memory but do not erase the store: the next load reads it again, as with snippets. Errors thrown or rejected by either callback are reported once through `onError` and never stop the studio.
 
 ### Multiple console results
 

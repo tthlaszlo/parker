@@ -1,3 +1,5 @@
+import type { Catalog } from '../core/catalog'
+import { patiently } from '../core/table-view'
 import { bar, button, type Context, el } from '../core/ui'
 import type { Table } from '../dialects/sql'
 import { labels } from '../messages'
@@ -5,6 +7,7 @@ import { schemaLabels } from '../messages/schema'
 
 export function selectionBar(
   ctx: Context,
+  catalog: Catalog,
   selected: Set<Table>,
   label: (table: Table) => string,
   draw: () => void,
@@ -12,9 +15,15 @@ export function selectionBar(
   const l = labels(ctx.config, schemaLabels)
   function review(action: 'dropTable' | 'truncateTable', targets: Table[]) {
     ctx.run(async () => {
-      if (!targets.length) return
       const { editSchema } = await import('./schema')
-      editSchema(ctx, action, { label, targets })
+      const confirmed = catalog.confirmed(targets)
+      if (
+        await patiently(
+          ctx,
+          confirmed.then((tables) => tables.length > 0),
+        )
+      )
+        editSchema(ctx, action, { label, targets: await confirmed })
     })
   }
   const controls = bar(

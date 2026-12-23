@@ -1,6 +1,7 @@
 import { version } from '../package.json'
 import { Session } from './core/catalog'
 import { progress, shell } from './core/shell'
+import { snapshotStore } from './core/snapshot'
 import { type Action, button, type Context, el, loading } from './core/ui'
 import { localize } from './messages'
 import css from './styles.css?inline'
@@ -24,6 +25,7 @@ export class ParkerStudio extends HTMLElement {
     }
     if (
       this.settings?.snippetStore !== c.snippetStore ||
+      this.settings?.catalogStore !== c.catalogStore ||
       this.settings?.databaseId !== c.databaseId ||
       this.settings?.dialect !== c.dialect ||
       this.settings?.endpoint !== c.endpoint
@@ -49,6 +51,7 @@ export class ParkerStudio extends HTMLElement {
     }
   }
   refresh() {
+    this.memory.bypass = true
     this.restart()
   }
   reset() {
@@ -89,6 +92,7 @@ export class ParkerStudio extends HTMLElement {
       )
       config.onError?.(problem, { operation: 'studio' })
     }
+    this.memory.store = snapshotStore(config, this.memory, fail)
     const run = (action: Action) => {
       error.replaceChildren()
       Promise.resolve()

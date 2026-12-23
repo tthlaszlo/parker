@@ -31,7 +31,25 @@ export type SnippetSnapshot = {
   active: string
 }
 export type SnippetScope = { databaseId: string; dialect: Dialect }
+export type CatalogScope = { databaseId: string; dialect: Dialect }
+/** Schema, name and kind: `BASE TABLE`, `VIEW` or empty for anything else. */
+export type CatalogTable = [schema: string, name: string, kind: string]
+/** One column as the column read returned it: name, type and further metadata. */
+export type CatalogColumn = (string | number | boolean | null | string[])[]
+export type CatalogSnapshot = {
+  version: 1
+  /** Empty above 20,000 tables. */
+  tables: CatalogTable[]
+  last?: CatalogTable
+  /** Recently opened tables, the latest first, at most 25. */
+  columns: { schema: string; name: string; rows: CatalogColumn[] }[]
+}
 export interface Config {
+  /** Keeps the table list and column details, which may be confidential, between visits. */
+  catalogStore?: {
+    load(scope: CatalogScope): CatalogSnapshot | undefined | Promise<CatalogSnapshot | undefined>
+    save(scope: CatalogScope, snapshot: CatalogSnapshot): void | Promise<void>
+  }
   snippetStore?: {
     load(scope: SnippetScope): SnippetSnapshot | undefined
     save(scope: SnippetScope, data: SnippetSnapshot): void

@@ -65,7 +65,6 @@ export function filterPanel(
   const panel = el('section', '', 'filters')
   panel.setAttribute('aria-label', l.filters)
   const form = el('div', '', 'filter-conditions')
-  const types = meta.map((row) => String(row[1] ?? ''))
   const captions = Object.values(operators).map((key) => l[key])
   function updateRows() {
     for (const [i, row] of Array.from(form.children).entries()) {
@@ -87,6 +86,7 @@ export function filterPanel(
       () =>
         ctx.run(async () => {
           const { openColumnPicker } = await import('./column-picker')
+          const types = meta.map((row) => String(row[1] ?? ''))
           openColumnPicker(ctx, col, fields, types)
         }),
       'filter-column mono',
