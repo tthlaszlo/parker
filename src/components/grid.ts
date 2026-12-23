@@ -195,6 +195,7 @@ export function grid(
           const clipboard = options.clipboard
           if (clipboard) {
             cell.tabIndex = 0
+            cell.dataset.at = `${i}:${j}`
             cell.oncontextmenu = (event) => {
               if (event.target !== cell) return
               event.preventDefault()
@@ -223,7 +224,11 @@ export function grid(
     }
     result.append(row(-1))
     for (let i = top; i < end; i++) result.append(row(i))
+    // Repainting replaces the cells, so keyboard focus moves to the new copy.
+    const focused = lines.querySelector<HTMLElement>('.cell:focus')?.dataset.at
     lines.replaceChildren(result)
+    if (focused)
+      lines.querySelector<HTMLElement>(`[data-at="${focused}"]`)?.focus({ preventScroll: true })
     if (restore) focus.focus({ preventScroll: true })
   }
   view.onscroll = () => paint()
