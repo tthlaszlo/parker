@@ -824,6 +824,36 @@ test('studio / drop column review', async ({ page }) => {
   await expect(dialog).toHaveCount(0)
 })
 
+test('studio / drop constraint review', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 720 })
+  await page.goto('/iframe.html?id=parker-studio--drop-constraint&viewMode=story')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('Change')).toHaveValue('Drop constraint')
+  await expect(dialog.getByLabel('Constraint to drop')).toHaveValue('projects_pkey · PRIMARY KEY')
+  await dialog.getByText('Preview SQL').click()
+  await expect(dialog.locator('pre')).toHaveText(
+    'ALTER TABLE "public"."projects" DROP CONSTRAINT "projects_pkey"',
+  )
+  await expect(dialog.getByText('Removes PRIMARY KEY projects_pkey')).toBeVisible()
+  await expect(dialog.getByText('cannot edit or delete rows')).toBeVisible()
+  await expect(dialog.getByText('Confirm change')).toBeDisabled()
+  await dialog.getByLabel('I understand what will be removed').check()
+  await expect(dialog.getByText('Confirm change')).toBeEnabled()
+  expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await dialog.getByText('Back to form').click()
+  // The neighboring changes keep their own forms.
+  await dialog.getByLabel('Change').selectOption('Drop index')
+  await dialog.getByLabel('Index to drop').selectOption({ index: 1 })
+  await expect(dialog.getByText('Use Drop constraint.')).toBeVisible()
+  await dialog.getByLabel('Change').selectOption('Add constraint')
+  await dialog.getByLabel('Constraint type').selectOption('FOREIGN KEY')
+  await dialog.getByLabel('On delete').selectOption('CASCADE')
+  await expect(dialog.getByText('also deletes or changes')).toBeVisible()
+  expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await dialog.getByText('Cancel').click()
+  await expect(dialog).toHaveCount(0)
+})
+
 test('studio / snippet folders', async ({ page }) => {
   await page.goto('/iframe.html?id=parker-studio--snippets&viewMode=story')
   await expect(page.locator('.cm-content')).toHaveText('SELECT 42')

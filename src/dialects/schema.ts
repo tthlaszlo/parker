@@ -13,6 +13,19 @@ export type Column = {
 }
 
 export const comparisons = ['=', '<>', '<', '<=', '>', '>=']
+export const checkOperators = [...comparisons, 'IS NULL', 'IS NOT NULL']
+export type Condition = {
+  column: string
+  operator: string
+  value: string
+  /** What the value is. A number by default. */
+  operand?: 'number' | 'text' | 'column'
+}
+export type ColumnFact = { name: string; nullable: boolean; generated: boolean; defaulted: boolean }
+export const actions = ['NO ACTION', 'RESTRICT', 'CASCADE', 'SET NULL', 'SET DEFAULT']
+/** Whether an action depends on what the local columns allow. */
+export const needsFacts = (onDelete: string, onUpdate: string) =>
+  [onDelete, onUpdate].some((action) => action.startsWith('SET')) || onUpdate === 'CASCADE'
 type Constraint =
   | { kind: 'PRIMARY KEY' | 'UNIQUE'; columns: string[] }
   | {
@@ -21,8 +34,12 @@ type Constraint =
       reference: Table
       available: string[]
       remote: string[]
+      onDelete?: string
+      onUpdate?: string
+      /** The local columns, needed where an action depends on them. */
+      facts?: ColumnFact[]
     }
-  | { kind: 'CHECK'; column: string; operator: string; value: string }
+  | ({ kind: 'CHECK'; more?: Condition[]; join?: string } & Condition)
 
 export function schemaDialect(config: Config) {
   const { id, table, build } = dialect(config)
@@ -187,29 +204,77 @@ export function schemaDialect(config: Config) {
     return selected.map(id).join(', ')
   }
 
+  function predicate(names: string[], { column, operator, value, operand }: Condition) {
+    const left = columnList(names, [column])
+    if (operator === 'IS NULL' || operator === 'IS NOT NULL') return `${left} ${operator}`
+    if (!comparisons.includes(operator)) throw Error(l.invalidCheck)
+    if (operand === 'column') return `${left} ${operator} ${columnList(names, [value])}`
+    if (operand === 'text') {
+      // The server can print these as "?", and MySQL-family connections may not carry them.
+      if (!pg && /[\u{10000}-\u{10ffff}]/u.test(value)) throw Error(l.checkCharacters)
+      const text = literal({ type: 'VARCHAR(255)', defaultValue: value })
+      return `${left} ${operator} ${text || "''"}`
+    }
+    if (!/^-?\d{1,30}(?:\.\d{1,30})?$/.test(value)) throw Error(l.invalidCheck)
+    return `${left} ${operator} ${value}`
+  }
+
+  // PostgreSQL alone stores SET DEFAULT: InnoDB rejects it or silently leaves it out.
+  const referentialActions = pg ? actions : actions.filter((action) => action !== 'SET DEFAULT')
+
+  function referential(spec: Extract<Constraint, { kind: 'FOREIGN KEY' }>) {
+    const { onDelete = 'NO ACTION', onUpdate = 'NO ACTION' } = spec
+    if (![onDelete, onUpdate].every((action) => referentialActions.includes(action)))
+      throw Error(l.unsupportedConstraint)
+    for (const name of needsFacts(onDelete, onUpdate) ? spec.columns : []) {
+      const fact = spec.facts?.find((column) => column.name === name)
+      if (!fact) throw Error(l.columnUnreadable)
+      // The server writes these values itself, so no action may assign them.
+      const assigns =
+        onDelete.startsWith('SET') || (onUpdate !== 'NO ACTION' && onUpdate !== 'RESTRICT')
+      if (fact.generated && assigns) throw Error(format(l.generatedAction, { name }))
+      if (fact.nullable) continue
+      if (onDelete === 'SET NULL' || onUpdate === 'SET NULL')
+        throw Error(format(l.nullAction, { name }))
+      if (!fact.defaulted && (onDelete === 'SET DEFAULT' || onUpdate === 'SET DEFAULT'))
+        throw Error(format(l.defaultlessAction, { name }))
+    }
+    return (
+      (onDelete === 'NO ACTION' ? '' : ` ON DELETE ${onDelete}`) +
+      (onUpdate === 'NO ACTION' ? '' : ` ON UPDATE ${onUpdate}`)
+    )
+  }
+
   function constraint(t: Table, existing: { names: string[]; hasKey: boolean }, spec: Constraint) {
     if (!pg && config.dialect !== 'mysql' && config.dialect !== 'mariadb')
       throw Error(l.unsupportedConstraint)
     const prefix = `ALTER TABLE ${target(t)} ADD`
     if (spec.kind === 'CHECK') {
-      if (!comparisons.includes(spec.operator) || !/^-?\d{1,30}(?:\.\d{1,30})?$/.test(spec.value))
-        throw Error(l.invalidCheck)
-      const column = columnList(existing.names, [spec.column])
-      return `${prefix} CHECK (${column} ${spec.operator} ${spec.value})`
+      const { join = 'AND', more = [] } = spec
+      if (join !== 'AND' && join !== 'OR') throw Error(l.invalidCheck)
+      const parts = [spec, ...more].map((part) => predicate(existing.names, part))
+      return `${prefix} CHECK (${parts.join(` ${join} `)})`
     }
     if (spec.kind === 'PRIMARY KEY' && existing.hasKey) throw Error(l.existingPrimary)
     const local = columnList(existing.names, spec.columns)
     if (spec.kind === 'FOREIGN KEY') {
       if (spec.columns.length !== spec.remote.length) throw Error(l.keyMismatch)
-      return `${prefix} FOREIGN KEY (${local}) REFERENCES ${target(spec.reference)} (${columnList(spec.available, spec.remote)})`
+      return `${prefix} FOREIGN KEY (${local}) REFERENCES ${target(spec.reference)} (${columnList(spec.available, spec.remote)})${referential(spec)}`
     }
     if (spec.kind !== 'PRIMARY KEY' && spec.kind !== 'UNIQUE') throw Error(l.unsupportedConstraint)
     return `${prefix} ${spec.kind} (${local})`
   }
 
-  function createIndex(t: Table, name: string, available: string[], selected: string[]) {
+  function createIndex(
+    t: Table,
+    name: string,
+    available: string[],
+    selected: string[],
+    unique = false,
+  ) {
     validate(name)
-    return `CREATE INDEX ${id(name)} ON ${target(t)} (${columnList(available, selected)})`
+    const verb = unique ? 'CREATE UNIQUE INDEX' : 'CREATE INDEX'
+    return `${verb} ${id(name)} ON ${target(t)} (${columnList(available, selected)})`
   }
 
   function rename(t: Table, names: string[], from: string, to: string) {
@@ -270,6 +335,7 @@ export function schemaDialect(config: Config) {
     columns,
     constraint,
     createIndex,
+    referentialActions,
     rename,
     view,
     definition,

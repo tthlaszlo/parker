@@ -90,6 +90,8 @@ Saving keeps the expiry of the key and, on servers that support it, of a hash fi
 
 Where schema editing is allowed, **Alter table** can also change an existing column's type, **Nullable** and default, or drop the column. See the [visual schema editor](integration.md#visual-schema-editor) for what is preserved and refused.
 
+**Alter table** also creates plain or unique indexes, adds primary key, unique, foreign key and check constraints, and drops indexes and constraints. A foreign key can take **On delete** and **On update** actions; with `CASCADE`, a later change of a referenced row also deletes or changes rows of this table. Dropping names what goes and asks for an acknowledgement. A table without a primary key can no longer be edited row by row.
+
 ## SQL console
 
 **SQL console** keeps searchable snippets beside the editor and displays results below it. Run executes the selection or the full editor when nothing is selected. Run all submits the entire editor in one request. Hosts can return [ordered statement results](integration.md#multiple-console-results) for separate tabs with timings and errors.

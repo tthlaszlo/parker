@@ -186,10 +186,6 @@ Call `refresh()` after external changes, `reset()` to clear session state and `r
 
 Install Chromium once with `pnpm exec playwright install chromium`. To use an installed Google Chrome, set `CHROME_CHANNEL=chrome`.
 
-## Roadmap
-
-Next up is broader visual schema editing.
-
 ## Contributing
 
 Bug reports, ideas and pull requests are welcome. Start with the [contributing guide](CONTRIBUTING.md), and report vulnerabilities as described in [Security](SECURITY.md).

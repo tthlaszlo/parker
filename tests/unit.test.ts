@@ -7,6 +7,7 @@ import { keepsSchema } from '../src/core/sql-text'
 import { reselect } from '../src/core/table-view'
 import type { Context } from '../src/core/ui'
 import { type ColumnState, columnDialect } from '../src/dialects/column'
+import { constraintDialect, parseObjects, type TableObject } from '../src/dialects/constraint'
 import { diskProjection } from '../src/dialects/disk'
 import { arrayParameter, fieldFromColumn } from '../src/dialects/fields'
 import { mysqlDetails, mysqlQuery, showCreate } from '../src/dialects/mysql-structure'
@@ -1334,5 +1335,187 @@ describe('column changes', () => {
       expect(params).toContain('co"de')
     }
     await expect(pg.read(t, 'gone', async () => [])).rejects.toThrow(/Cannot read/)
+  })
+})
+
+describe('index and constraint changes', () => {
+  const t = { schema: 'public', name: 'order' }
+  const dialects = ['postgresql', 'mysql', 'mariadb'] as const
+  const quote = (dialect: string, sql: string) =>
+    dialect === 'postgresql' ? sql : sql.replaceAll('"', '`')
+  const existing = { names: ['a', 'b'], hasKey: false }
+  const facts = [
+    { name: 'a', nullable: true, generated: false, defaulted: false },
+    { name: 'b', nullable: false, generated: false, defaulted: false },
+  ]
+  const key = {
+    kind: 'FOREIGN KEY' as const,
+    columns: ['a'],
+    reference: { schema: 'other', name: 'parent' },
+    available: ['x'],
+    remote: ['x'],
+    facts,
+  }
+
+  it.each(dialects)('writes unique indexes and referential actions for %s', (dialect) => {
+    const db = schemaDialect({ dialect })
+    expect(db.createIndex(t, 'u', ['a'], ['a'], true)).toBe(
+      quote(dialect, 'CREATE UNIQUE INDEX "u" ON "public"."order" ("a")'),
+    )
+    const added = quote(
+      dialect,
+      'ALTER TABLE "public"."order" ADD FOREIGN KEY ("a") REFERENCES "other"."parent" ("x")',
+    )
+    expect(db.constraint(t, existing, { ...key, onDelete: 'NO ACTION' })).toBe(added)
+    for (const action of ['RESTRICT', 'CASCADE', 'SET NULL']) {
+      expect(db.constraint(t, existing, { ...key, onDelete: action })).toBe(
+        `${added} ON DELETE ${action}`,
+      )
+      expect(db.constraint(t, existing, { ...key, onDelete: action, onUpdate: action })).toBe(
+        `${added} ON DELETE ${action} ON UPDATE ${action}`,
+      )
+    }
+    const fallback = () => db.constraint(t, existing, { ...key, onDelete: 'SET DEFAULT' })
+    if (dialect === 'postgresql') expect(fallback()).toBe(`${added} ON DELETE SET DEFAULT`)
+    else expect(fallback).toThrow(/Unsupported/)
+    expect(() => db.constraint(t, existing, { ...key, onDelete: 'DROP' })).toThrow()
+  })
+
+  it.each(dialects)('refuses actions the columns cannot take on %s', (dialect) => {
+    const db = schemaDialect({ dialect })
+    const required = { ...key, columns: ['b'] }
+    for (const change of [{ onDelete: 'SET NULL' }, { onUpdate: 'SET NULL' }])
+      expect(() => db.constraint(t, existing, { ...required, ...change })).toThrow('NOT NULL')
+    if (dialect === 'postgresql')
+      expect(() => db.constraint(t, existing, { ...required, onDelete: 'SET DEFAULT' })).toThrow(
+        'without a default',
+      )
+    const generated = { ...key, facts: [{ ...facts[0], generated: true }] }
+    for (const change of [
+      { onDelete: 'SET NULL' },
+      { onUpdate: 'CASCADE' },
+      { onUpdate: 'SET NULL' },
+    ])
+      expect(() => db.constraint(t, existing, { ...generated, ...change })).toThrow('generated')
+    expect(db.constraint(t, existing, { ...generated, onDelete: 'CASCADE' })).toContain('CASCADE')
+    expect(() =>
+      db.constraint(t, existing, { ...key, facts: undefined, onDelete: 'SET NULL' }),
+    ).toThrow('Cannot read')
+  })
+
+  it.each(dialects)('combines CHECK comparisons for %s', (dialect) => {
+    const db = schemaDialect({ dialect })
+    const check = {
+      kind: 'CHECK' as const,
+      column: 'a',
+      operator: '>',
+      value: '1',
+      more: [
+        { column: 'b', operator: '=', operand: 'text' as const, value: "x'y" },
+        { column: 'a', operator: '<', operand: 'column' as const, value: 'b' },
+        { column: 'b', operator: 'IS NULL', value: 'ignored' },
+        { column: 'b', operator: '<>', operand: 'text' as const, value: '' },
+      ],
+      join: 'OR',
+    }
+    expect(db.constraint(t, existing, check)).toBe(
+      quote(
+        dialect,
+        `ALTER TABLE "public"."order" ADD CHECK ("a" > 1 OR "b" = 'x''y' OR "a" < "b" OR "b" IS NULL OR "b" <> '')`,
+      ),
+    )
+    const bad = [
+      { column: 'missing', operator: '=', value: '1' },
+      { column: 'a', operator: 'LIKE', value: '1' },
+      { column: 'a', operator: '=', value: '1 OR 1=1' },
+      { column: 'a', operator: '=', operand: 'column' as const, value: 'now()' },
+      { column: 'a', operator: '=', operand: 'text' as const, value: 'a\\' },
+      { column: 'a', operator: '=', operand: 'text' as const, value: 'a\n' },
+    ]
+    for (const part of bad)
+      expect(() => db.constraint(t, existing, { ...check, more: [part] })).toThrow()
+    expect(() => db.constraint(t, existing, { ...check, join: 'XOR' })).toThrow()
+    const emoji = () =>
+      db.constraint(t, existing, {
+        kind: 'CHECK',
+        column: 'a',
+        operator: '=',
+        operand: 'text',
+        value: '👍',
+      })
+    if (dialect === 'postgresql') expect(emoji()).toContain('👍')
+    else expect(emoji).toThrow('multilingual')
+  })
+
+  it.each(dialects)('drops each kind by its own clause on %s', (dialect) => {
+    const db = constraintDialect({ dialect })
+    const object = (kind: TableObject['kind'], name = 'a"`b'): TableObject => ({
+      kind,
+      name,
+      definition: 'd',
+    })
+    const id = dialect === 'postgresql' ? '"a""`b"' : '`a"``b`'
+    const table = quote(dialect, 'ALTER TABLE "public"."order" DROP ')
+    const sql = (kind: 'index' | 'constraint', item: TableObject) => db.drop(t, kind, item)
+    if (dialect === 'postgresql') {
+      expect(sql('index', object('INDEX'))).toBe(`DROP INDEX "public".${id}`)
+      for (const kind of ['PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY', 'CHECK', 'EXCLUDE'] as const)
+        expect(sql('constraint', object(kind))).toBe(`${table}CONSTRAINT ${id}`)
+    } else {
+      expect(sql('index', object('INDEX'))).toBe(`${table}INDEX ${id}`)
+      expect(sql('constraint', object('UNIQUE'))).toBe(`${table}INDEX ${id}`)
+      expect(sql('constraint', object('PRIMARY KEY'))).toBe(`${table}PRIMARY KEY`)
+      expect(sql('constraint', object('FOREIGN KEY'))).toBe(`${table}FOREIGN KEY ${id}`)
+      expect(sql('constraint', object('CHECK'))).toBe(
+        `${table}${dialect === 'mysql' ? 'CHECK' : 'CONSTRAINT'} ${id}`,
+      )
+    }
+    expect(() => sql('index', { ...object('UNIQUE'), owner: 'own' })).toThrow('Drop constraint')
+    expect(() => sql('constraint', { ...object('CHECK'), parent: 'up' })).toThrow('up')
+    const shared = () => sql('constraint', { ...object('CHECK'), ambiguous: true })
+    if (dialect === 'mariadb') expect(shared).toThrow('also named')
+    else expect(shared()).toBeTruthy()
+    for (const text of [sql('constraint', object('CHECK')), sql('index', object('INDEX'))])
+      expect(text).not.toContain('CASCADE')
+    expect(db.warnings({ ...object('PRIMARY KEY', 'pk'), also: 'child' })).toEqual([
+      'Removes PRIMARY KEY pk: d',
+      'Also removes or changes: child.',
+      'Without a primary key, Parker cannot edit or delete rows of this table.',
+    ])
+  })
+
+  it('reads keys and checks from SHOW CREATE TABLE, but no column checks', () => {
+    const source = [
+      'CREATE TABLE `t` (',
+      "  `a` int(11) NOT NULL DEFAULT 1 COMMENT 'KEY `x` (`a`), NOT NULL',",
+      '  `b` int(11) DEFAULT NULL CHECK (`b` > 0),',
+      '  `c``d` int(11) NOT NULL,',
+      '  UNIQUE KEY `opt` (`b`),',
+      '  UNIQUE KEY `od``d` (`c``d`,`a`),',
+      '  KEY `b` (`b`),',
+      '  FULLTEXT KEY `words` (`a`),',
+      '  CONSTRAINT `od``d` CHECK (`a` > 0),',
+      '  CONSTRAINT `up` FOREIGN KEY (`b`) REFERENCES `t` (`a`)',
+      ') ENGINE=InnoDB',
+    ].join('\n')
+    const names = (kind: 'index' | 'constraint') =>
+      parseObjects(source, kind)?.map((o) => [o.kind, o.name])
+    expect(names('index')).toEqual([
+      ['UNIQUE', 'opt'],
+      ['UNIQUE', 'od`d'],
+      ['INDEX', 'b'],
+      ['INDEX', 'words'],
+    ])
+    expect(names('constraint')).toEqual([
+      ['UNIQUE', 'opt'],
+      ['UNIQUE', 'od`d'],
+      ['CHECK', 'od`d'],
+      ['FOREIGN KEY', 'up'],
+    ])
+    const list = parseObjects(source, 'constraint') ?? []
+    expect(list.filter((o) => o.standIn).map((o) => o.name)).toEqual(['od`d'])
+    expect(list.filter((o) => o.ambiguous).map((o) => o.kind)).toEqual(['CHECK'])
+    expect(parseObjects('CREATE TABLE "t" (\n  "a" int\n)', 'index')).toBeUndefined()
+    expect(parseObjects('', 'index')).toBeUndefined()
   })
 })
