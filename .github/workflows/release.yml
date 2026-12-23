@@ -28,7 +28,7 @@ jobs:
           }
           mkdir release
           node scripts/release.mjs notes "$GITHUB_REF_NAME" > release/notes.md
-      - run: npm install --global pnpm@12.25.1
+      - run: npm install --global pnpm@12.30.1
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       # Pull ahead, so downloads do not count against the test timeouts.

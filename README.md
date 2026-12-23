@@ -54,7 +54,7 @@ The [integration suites](CONTRIBUTING.md#sql-integration) exercise all five engi
 
 ## Try it locally
 
-You need Node.js 24 and pnpm 12.25.1.
+You need Node.js 24 and pnpm 12.30.1.
 
 ```sh
 git clone https://github.com/tthlaszlo/parker.git
