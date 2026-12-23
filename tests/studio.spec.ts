@@ -1036,6 +1036,23 @@ test('cell buttons copy and edit inline, also with unsaved drafts and the keyboa
   await expect(editor).toHaveValue('Changed')
 })
 
+test('a focused cell keeps keyboard focus when the grid repaints', async ({ page }) => {
+  const cell = page.getByText('Field Notes 1', { exact: true })
+  const grid = page.getByRole('grid')
+  await cell.focus()
+  // A marker on the old node shows that the grid has really replaced it.
+  await cell.evaluate((node) => node.setAttribute('data-old', ''))
+  await page.setViewportSize({ width: 1280, height: 500 })
+  await expect(page.locator('[data-old]')).toHaveCount(0)
+  await expect(cell).toBeFocused()
+  await cell.evaluate((node) => node.setAttribute('data-old', ''))
+  await grid.evaluate((node) => {
+    node.scrollTop = 40
+  })
+  await expect(page.locator('[data-old]')).toHaveCount(0)
+  await expect(cell).toBeFocused()
+})
+
 test('cell clipboard handles denied access', async ({ page }) => {
   await page.evaluate(() => {
     async function deny() {

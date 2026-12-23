@@ -19,6 +19,7 @@
 - Fixed opening tables and **Structure** on MariaDB servers with very large catalogs, where column and constraint reads scanned every table. Incoming references load on request above 1,000 tables.
 - Loaded large table lists in fewer requests by growing catalog pages. Set `batchSizes.tables` to keep a fixed size.
 - Reused column metadata when reopening a table, saving one request per visit. Refresh the schema to pick up changes made outside Parker.
+- Kept keyboard focus on the selected cell when the grid scrolls or resizes, so copy and paste shortcuts keep working.
 - Kept `AUTO_INCREMENT` on one line in the **Structure** columns with wider system fonts, such as those on Linux.
 - Kept the sidebar header on one row and wrapped the table actions as one group in narrow layouts.
 - Disabled **Stage change** until the cell value changes.
