@@ -4,6 +4,8 @@ import type { Table } from '../dialects/sql'
 import { format, labels } from '../messages'
 import { schemaLabels } from '../messages/schema'
 import { sqlLabels } from '../messages/sql'
+import type { Statement } from '../types'
+import { check, columnForm, field, type Plan } from './column-form'
 import css from './schema.css?inline'
 
 export type SchemaAction =
@@ -16,23 +18,10 @@ export type SchemaAction =
 type Messages = ReturnType<typeof labels<typeof schemaLabels>>
 type Generator = ReturnType<typeof schemaDialect>
 type Catalog = {
-  definition: (statement: ReturnType<Generator['definition']>) => Promise<unknown[] | undefined>
+  read: (statement: Statement, names?: string[]) => Promise<unknown[][]>
   tables: (Table & { view: boolean })[]
   label: (table: Table) => string
   fields: (table: Table) => Promise<string[]>
-}
-
-function field(title: string, control: HTMLElement) {
-  const label = el('label', title)
-  label.append(control)
-  return label
-}
-
-function check(title: string, checked: boolean) {
-  const box = input(title)
-  box.type = 'checkbox'
-  box.checked = checked
-  return box
 }
 
 function orderedColumns(l: Messages, body: HTMLElement, names: string[]) {
@@ -167,6 +156,8 @@ function constraintForm(
 }
 
 function tableForm(
+  config: Context['config'],
+  plan: Plan,
   catalog: Catalog,
   l: Messages,
   body: HTMLElement,
@@ -233,9 +224,28 @@ function tableForm(
     return definitions
   }
   const mode = select(
-    ['Add columns', 'Rename column', 'Create index', 'Add constraint', 'Rename table'],
+    [
+      'Add columns',
+      'Change column',
+      'Rename column',
+      'Drop column',
+      'Create index',
+      'Add constraint',
+      'Rename table',
+    ],
     l.change,
-    [l.addColumns, l.renameColumn, l.createIndex, l.addConstraint, l.renameTable],
+    [
+      l.addColumns,
+      l.changeColumn,
+      l.renameColumn,
+      l.dropColumn,
+      l.createIndex,
+      l.addConstraint,
+      l.renameTable,
+    ],
+  )
+  const forms = [false, true].map((drop) =>
+    columnForm(config, l, db.types, catalog.read, existing.current, existing.names, plan, drop),
   )
   const from = select(existing.names, l.currentName)
   const to = input(l.newName)
@@ -247,7 +257,7 @@ function tableForm(
   const selected = orderedColumns(l, index, existing.names)
   const constraint = el('div')
   const generateConstraint = constraintForm(l, constraint, db, catalog, existing)
-  const panels = [columns, rename, index, constraint, el('div')]
+  const panels = [columns, forms[0].panel, rename, forms[1].panel, index, constraint, el('div')]
   const panelHost = el('div')
   function syncMode() {
     panelHost.replaceChildren(panels[mode.selectedIndex])
@@ -256,12 +266,22 @@ function tableForm(
   syncMode()
   body.append(field(l.change, mode), panelHost)
   return (t: Table) => {
-    if (mode.selectedIndex === 4) return ''
-    if (mode.selectedIndex === 3) return generateConstraint(t)
-    if (mode.selectedIndex === 2)
-      return db.createIndex(t, indexName.value, existing.names, selected)
-    if (mode.selectedIndex === 1) return db.rename(t, existing.names, from.value, to.value)
-    return definitions(t)
+    switch (mode.value) {
+      case 'Change column':
+        return forms[0].generate(t)
+      case 'Rename column':
+        return db.rename(t, existing.names, from.value, to.value)
+      case 'Drop column':
+        return forms[1].generate(t)
+      case 'Create index':
+        return db.createIndex(t, indexName.value, existing.names, selected)
+      case 'Add constraint':
+        return generateConstraint(t)
+      case 'Rename table':
+        return ''
+      default:
+        return definitions(t)
+    }
   }
 }
 
@@ -288,8 +308,8 @@ function viewForm(
     body.append(info, field(l.editSelect, editor))
     let mode = ''
     void catalog
-      .definition(db.definition(current))
-      .then((row) => {
+      .read(db.definition(current))
+      .then(([row]) => {
         if (!body.isConnected) return
         if (typeof row?.[0] !== 'string' || !row[0].trim()) throw Error()
         original.textContent = row[0]
@@ -449,6 +469,7 @@ export function editSchema(
         : l.truncateWarning
     reviewInfo.prepend(el('strong', warning))
   }
+  const plan: Plan = { warnings: [] }
   let generate: (target: Table) => string
   if (destructive) generate = (target) => db.destructive(action, target)
   else if (!('tables' in catalog)) return
@@ -465,7 +486,15 @@ export function editSchema(
             alter,
             ctx.config.features?.console !== false,
           )
-        : tableForm(catalog, l, body, db, alter && current ? { names, hasKey, current } : undefined)
+        : tableForm(
+            ctx.config,
+            plan,
+            catalog,
+            l,
+            body,
+            db,
+            alter && current ? { names, hasKey, current } : undefined,
+          )
 
   const error = el('div', '', 'error')
   error.tabIndex = -1
@@ -485,6 +514,8 @@ export function editSchema(
       destructive && current ? current : { schema: current?.schema ?? '', name: name.value }
     const statements: string[] = []
     const renamed = action === 'alterTable' && current && current.name !== target.name
+    plan.warnings.length = 0
+    plan.verify = undefined
     try {
       if (renamed) statements.push(db.renameTable(current, target.name))
       if (targets) statements.push(...targets.map(generate))
@@ -492,7 +523,7 @@ export function editSchema(
         const change = generate(target)
         if (change) statements.push(change)
       }
-      if (!statements.length) throw Error(l.invalidRename)
+      if (!statements.length) throw Error(action === 'alterTable' ? l.noChanges : l.invalidRename)
     } catch (reason) {
       error.textContent = reason instanceof Error ? reason.message : String(reason)
       error.focus()
@@ -532,6 +563,7 @@ export function editSchema(
         }
         let completed = 0
         try {
+          await plan.verify?.()
           for (const sql of statements) {
             if (ctx.signal.aborted) return
             await ctx.state.change(ctx.signal, () => ctx.send({ type: 'query', sql }))
@@ -573,10 +605,13 @@ export function editSchema(
       },
       'primary',
     )
+    if (action === 'alterTable')
+      reviewInfo.replaceChildren(...plan.warnings.map((text) => el('strong', text)))
     reviewInfo.hidden = false
     actions.replaceChildren(cancel, confirm, ...(targets ? [] : [back]))
-    if (view || destructive) {
-      const caption = destructive ? l.acceptLoss : l.acknowledge
+    const lossy = destructive || plan.warnings.length > 0
+    if (view || lossy) {
+      const caption = lossy ? l.acceptLoss : l.acknowledge
       const ack = check(caption, false)
       confirm.disabled = true
       ack.onchange = () => {

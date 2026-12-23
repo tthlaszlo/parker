@@ -786,6 +786,44 @@ test('studio / constraint editor', async ({ page }) => {
   await expect(dialog).toHaveCount(0)
 })
 
+test('studio / column editor', async ({ page }) => {
+  await page.goto('/iframe.html?id=parker-studio--change-column&viewMode=story')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('Data type')).toContainText('Keep current: character varying(80)')
+  await expect(dialog.getByLabel('Nullable')).not.toBeChecked()
+  await dialog.getByText('Preview SQL').click()
+  await expect(dialog.getByRole('alert')).toHaveText('Nothing was changed.')
+  await dialog.getByLabel('Data type').selectOption('TEXT')
+  await dialog.getByText('Preview SQL').click()
+  await expect(dialog.locator('pre')).toContainText('ALTER COLUMN "name" TYPE TEXT')
+  await expect(dialog.getByText('Confirm change')).toBeDisabled()
+  await dialog.getByText('Back to form').click()
+  // The neighboring change keeps its own form.
+  await dialog.getByLabel('Change').selectOption('Rename column')
+  await expect(dialog.getByLabel('Current name')).toBeVisible()
+  await dialog.getByLabel('Change').selectOption('Change column')
+  await expect(dialog.getByLabel('Data type')).toHaveValue('TEXT')
+})
+
+test('studio / drop column review', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 720 })
+  await page.goto('/iframe.html?id=parker-studio--drop-column&viewMode=story')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('Column name')).toHaveValue('owner')
+  await expect(dialog.getByText('character varying(80)')).toBeVisible()
+  await dialog.getByText('Preview SQL').click()
+  await expect(dialog.locator('pre')).toHaveText(
+    'ALTER TABLE "public"."projects" DROP COLUMN "owner"',
+  )
+  await expect(dialog.getByText('permanently deletes the column')).toBeVisible()
+  await expect(dialog.getByText('Confirm change')).toBeDisabled()
+  await dialog.getByRole('checkbox').check()
+  await expect(dialog.getByText('Confirm change')).toBeEnabled()
+  expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await dialog.getByText('Cancel').click()
+  await expect(dialog).toHaveCount(0)
+})
+
 test('studio / snippet folders', async ({ page }) => {
   await page.goto('/iframe.html?id=parker-studio--snippets&viewMode=story')
   await expect(page.locator('.cm-content')).toHaveText('SELECT 42')

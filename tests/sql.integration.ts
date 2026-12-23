@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { expect, test } from '@playwright/test'
 import mysql from 'mysql2/promise'
 import pg from 'pg'
+import { columnDialect } from '../src/dialects/column'
 import { dialect } from '../src/dialects/sql'
 import { catalogSection } from '../src/dialects/structure'
 import { preloadedColumns, preloadStatement } from '../src/features/preload'
@@ -483,6 +484,230 @@ for (const engine of Object.keys(images) as Engine[]) {
           expect(found.get(target)).toEqual(single.length < columns ? single : undefined)
         }
       }
+
+      // An existing column changes and goes through the form, with the reads sent like any other.
+      await query({ sql: "ALTER TABLE teams ADD COLUMN extra VARCHAR(20) DEFAULT 'x'" })
+      await click('Refresh schema')
+      await page.locator('aside button').filter({ hasText: 'teams' }).click()
+      await expect(headers).toContainText(['extra'])
+      await click('Structure')
+      await click('Alter table')
+      await dialog.getByLabel('Change').selectOption('Change column')
+      await dialog.getByLabel('Column name').selectOption('name')
+      await dialog.getByLabel('Data type').selectOption('VARCHAR(255)')
+      await dialog.getByLabel('Nullable').uncheck()
+      await click('Preview SQL')
+      await dialog.getByLabel('I understand', { exact: false }).check()
+      await click('Confirm change')
+      await expect(dialog).toHaveCount(0)
+      const changed = await query({
+        sql: "SELECT character_maximum_length, is_nullable FROM information_schema.columns WHERE table_name = 'teams' AND column_name = 'name'",
+      })
+      expect((changed.rows as unknown[][])[0]?.map(String)).toEqual(['255', 'NO'])
+      await click('Structure')
+      await click('Alter table')
+      await dialog.getByLabel('Change').selectOption('Drop column')
+      await dialog.getByLabel('Column name').selectOption('extra')
+      await expect(dialog.locator('p.mono')).toBeVisible()
+      await click('Preview SQL')
+      await dialog.getByLabel('I understand', { exact: false }).check()
+      await click('Confirm change')
+      await expect(dialog).toHaveCount(0)
+      await expect(headers).toContainText(['id', 'name'])
+      await expect(headers.filter({ hasText: 'extra' })).toHaveCount(0)
     })
   })
 }
+
+const columnDefinitions = {
+  mysql: [
+    'place POINT SRID 4326',
+    "expression VARCHAR(40) DEFAULT (concat('a', 'b'))",
+    'ratio DOUBLE DEFAULT (1 + 2)',
+    'identifier VARCHAR(36) DEFAULT (uuid())',
+  ],
+  mariadb: [
+    'blurb TEXT COMPRESSED',
+    "expression VARCHAR(40) DEFAULT (concat('a', 'b'))",
+    'ratio DOUBLE DEFAULT (1 + 2)',
+    'identifier VARCHAR(36) DEFAULT uuid()',
+    'positive INT CHECK (positive > 0)',
+  ],
+}
+
+for (const engine of ['mysql', 'mariadb'] as const) {
+  test(`${engine} restates columns faithfully`, async () => {
+    test.setTimeout(180000)
+    await database(engine, async (query) => {
+      const db = columnDialect({ dialect: engine })
+      const t = { schema: 'fixture', name: 'target' }
+      const read = async (statement: Statement) => (await query(statement)).rows as unknown[][]
+      const definition = async () => String((await read({ sql: 'SHOW CREATE TABLE target' }))[0])
+      await query({
+        sql: `CREATE TABLE target (${[
+          'id INT AUTO_INCREMENT PRIMARY KEY',
+          "name VARCHAR(80) CHARACTER SET latin1 COLLATE latin1_bin NOT NULL DEFAULT 'O''Brien' COMMENT 'It''s a \\\\ name, (NOT NULL) DEFAULT 1'",
+          'note VARCHAR(40)',
+          'code VARCHAR(20) NOT NULL',
+          "city VARCHAR(20) COLLATE utf8mb4_bin DEFAULT 'Győr 😀'",
+          'stamp TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)',
+          'seen TIMESTAMP NULL DEFAULT NULL',
+          'secret INT INVISIBLE DEFAULT 5',
+          "total INT UNSIGNED NOT NULL DEFAULT 1 COMMENT 'sum'",
+          "flags BIT(3) DEFAULT b'101'",
+          "kind ENUM('a','b,c','d''e') NOT NULL DEFAULT 'b,c'",
+          'doc JSON',
+          'amount DECIMAL(30,4) DEFAULT -1.5',
+          'base INT',
+          'twice INT GENERATED ALWAYS AS (base * 2) STORED',
+          ...columnDefinitions[engine],
+          'KEY by_name (name)',
+          'UNIQUE KEY pair (code, total)',
+          'CONSTRAINT total_positive CHECK (total >= 0)',
+        ].join(', ')}) DEFAULT CHARACTER SET utf8mb4`,
+      })
+      const original = await definition()
+      const names = (
+        await read({
+          sql: "SELECT column_name FROM information_schema.columns WHERE table_schema='fixture' AND table_name='target' ORDER BY ordinal_position",
+        })
+      ).map((row) => String((row as unknown[])[0]))
+      const keep = { type: '', default: 'keep' as const, value: '' }
+      for (const name of names) {
+        const before = await db.read(t, name, read)
+        expect(before.definition?.inexact, name).toBe(false)
+        if (before.generated || before.identity || before.primary) continue
+        // Every column goes to the other nullability and back, which must leave no trace.
+        for (const nullable of [!before.nullable, before.nullable]) {
+          const state = await db.read(t, name, read)
+          const sql = db.alter(t, state, { ...keep, nullable })
+          expect(sql).toContain('MODIFY COLUMN')
+          await query({ sql })
+          expect((await db.read(t, name, read)).nullable, sql).toBe(nullable)
+        }
+        const after = await db.read(t, name, read)
+        expect([after.type, after.charset], name).toEqual([before.type, before.charset])
+        // A nullable column without a default gains DEFAULT NULL, and a NOT NULL one loses it.
+        if (before.fallback !== null) expect(after.fallback, name).toBe(before.fallback)
+        expect(after.definition?.rest, name).toEqual(before.definition?.rest)
+        expect(after.definition?.compressed, name).toBe(before.definition?.compressed)
+      }
+      const implicit = (text: string) => text.replaceAll(' DEFAULT NULL', '')
+      expect(implicit(await definition())).toBe(implicit(original))
+
+      // A type change keeps everything that still applies to the new type.
+      const change = async (name: string, next: Partial<Parameters<typeof db.alter>[2]>) => {
+        const state = await db.read(t, name, read)
+        const sql = db.alter(t, state, { ...keep, nullable: state.nullable, ...next })
+        await query({ sql })
+        return { sql, state: await db.read(t, name, read) }
+      }
+      const name = await change('name', { type: 'VARCHAR(255)' })
+      expect(name.state.type).toBe('varchar(255)')
+      expect(name.state.charset).toBe('CHARACTER SET latin1 COLLATE latin1_bin')
+      expect(name.state.nullable).toBe(false)
+      expect(name.state.fallback).toContain('Brien')
+      expect(await definition()).toContain('(NOT NULL) DEFAULT 1')
+      const total = await change('total', { type: 'BIGINT' })
+      expect(total.state.type).toMatch(/^bigint/)
+      expect(total.state.definition?.rest).toEqual(["COMMENT 'sum'"])
+      expect(total.state.fallback).toMatch(/1/)
+      const id = await change('id', { type: 'BIGINT' })
+      expect(id.state.identity).toBe(true)
+      expect(id.state.primary).toBe(true)
+
+      // Defaults alone use the narrow statement, which leaves the definition alone.
+      const dropped = await change('total', { default: 'drop' })
+      expect(dropped.sql).toBe('ALTER TABLE `fixture`.`target` ALTER COLUMN `total` DROP DEFAULT')
+      expect(dropped.state.fallback).toBeNull()
+      expect(dropped.state.definition?.rest).toEqual(["COMMENT 'sum'"])
+      const set = await change('total', { default: 'set', value: '7' })
+      expect(set.sql).toContain('ALTER COLUMN `total` SET DEFAULT 7')
+      expect(set.state.fallback).toMatch(/7/)
+      await change('note', { default: 'set', value: "it's" })
+      const now = await change('seen', { default: 'set', value: 'current_timestamp' })
+      expect(now.state.fallback).toMatch(/current_timestamp/i)
+      expect(now.state.definition?.rest.join()).not.toMatch(/on update/i)
+
+      // Dropping: keys that span columns are protected, and a column's own go with it.
+      const code = await db.read(t, 'code', read)
+      expect(() => db.drop(t, code)).toThrow('pair')
+      const key = await db.read(t, 'id', read)
+      expect(() => db.drop(t, key)).toThrow('Primary key')
+      const own = await db.read(t, 'name', read)
+      expect(own.owners.map((owner) => owner.name)).toEqual(['by_name'])
+      await query({ sql: db.drop(t, own) })
+      expect(await definition()).not.toContain('by_name')
+    })
+  })
+}
+
+test('postgresql changes columns atomically', async () => {
+  test.setTimeout(180000)
+  await database('postgresql', async (query) => {
+    const db = columnDialect({ dialect: 'postgresql' })
+    const t = { schema: 'public', name: 'target' }
+    const read = async (statement: Statement) => (await query(statement)).rows as unknown[][]
+    for (const sql of [
+      'CREATE TABLE target (id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, code VARCHAR(20) COLLATE "C" DEFAULT \'7\', other INTEGER, amount NUMERIC(30,4), tags TEXT[], base INTEGER, twice INTEGER GENERATED ALWAYS AS (base * 2) STORED, UNIQUE (other, amount), CHECK (amount > 0))',
+      "COMMENT ON COLUMN target.code IS 'kept'",
+      'CREATE INDEX by_code ON target (lower(code))',
+      "INSERT INTO target (code, other) VALUES ('12', 1)",
+    ])
+      await query({ sql })
+    const keep = { type: '', default: 'keep' as const, value: '' }
+    const apply = async (name: string, change: Partial<Parameters<typeof db.alter>[2]>) => {
+      const state = await db.read(t, name, read)
+      const sql = db.alter(t, state, { ...keep, nullable: state.nullable, ...change })
+      await query({ sql })
+      return { sql, state: await db.read(t, name, read) }
+    }
+    // The server refuses a default it cannot cast, and nothing of the statement applies.
+    const before = await db.read(t, 'code', read)
+    await expect(
+      query({ sql: db.alter(t, before, { ...keep, type: 'BOOLEAN', nullable: false }) }),
+    ).rejects.toThrow()
+    expect((await db.read(t, 'code', read)).revision).toBe(before.revision)
+    const text = await apply('code', { type: 'TEXT', nullable: false })
+    expect(text.state).toMatchObject({
+      type: 'text',
+      nullable: false,
+      collation: 'pg_catalog."C"',
+    })
+    expect(text.state.fallback).toContain("'7'")
+    // A new default replaces the old one before the type changes, which needs no cast then.
+    await query({ sql: "ALTER TABLE target ALTER COLUMN code SET DEFAULT 'none'" })
+    await expect(apply('code', { type: 'INTEGER' })).rejects.toThrow()
+    const number = await db.read(t, 'code', read)
+    await query({ sql: 'DROP INDEX by_code' })
+    // Without a USING expression, text does not turn into numbers.
+    await expect(
+      query({
+        sql: db.alter(t, number, {
+          type: 'INTEGER',
+          nullable: false,
+          default: 'set',
+          value: '3',
+        }),
+      }),
+    ).rejects.toThrow('cannot be cast automatically')
+    expect((await db.read(t, 'code', read)).fallback).toContain('none')
+    const other = await apply('other', { type: 'BIGINT', default: 'set', value: '5' })
+    expect(other.state).toMatchObject({ type: 'bigint', fallback: '5' })
+    expect((await apply('other', { default: 'drop' })).state.fallback).toBeNull()
+    const id = await apply('id', { type: 'BIGINT' })
+    expect(id.state).toMatchObject({ type: 'bigint', identity: true, primary: true })
+    expect((await read({ sql: "SELECT col_description('target'::regclass, 2)" }))[0]).toEqual([
+      'kept',
+    ])
+    const shared = await db.read(t, 'other', read)
+    expect(() => db.drop(t, shared)).toThrow('covers other columns')
+    await query({ sql: 'CREATE INDEX by_tags ON target (tags)' })
+    const tags = await db.read(t, 'tags', read)
+    expect(tags.owners).toEqual([{ name: 'by_tags', columns: 1 }])
+    await query({ sql: db.drop(t, tags) })
+    await query({ sql: 'CREATE VIEW codes AS SELECT code FROM target' })
+    const viewed = await db.read(t, 'code', read)
+    await expect(query({ sql: db.drop(t, viewed) })).rejects.toThrow('depend')
+  })
+})

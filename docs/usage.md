@@ -88,6 +88,8 @@ Saving keeps the expiry of the key and, on servers that support it, of a hash fi
 
 **Structure** shows precise column types, generated expressions, named constraints, indexes, incoming references and a DDL preview for PostgreSQL, MySQL and MariaDB tables. PostgreSQL also shows row security and policies. Schema edits still require a SQL preview and confirmation.
 
+Where schema editing is allowed, **Alter table** can also change an existing column's type, **Nullable** and default, or drop the column. See the [visual schema editor](integration.md#visual-schema-editor) for what is preserved and refused.
+
 ## SQL console
 
 **SQL console** keeps searchable snippets beside the editor and displays results below it. Run executes the selection or the full editor when nothing is selected. Run all submits the entire editor in one request. Hosts can return [ordered statement results](integration.md#multiple-console-results) for separate tabs with timings and errors.

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
@@ -553,3 +553,152 @@ for (const { fail, stop, expected } of [
     expect(writes[1]).toBe('INSERT INTO "a""b" ("label", "quantity", "note") VALUES ($1, $2, $3)')
   })
 }
+
+/** Records column statements on a PostgreSQL host, and lets a test change what the server holds. */
+async function columnHost(page: Page, extended = false) {
+  const studio = page.locator('parker-studio')
+  await studio.evaluate(async (node, extended) => {
+    const host = node as import('../src').ParkerStudio
+    const { sample } = await import('/sample.ts' as string)
+    const query = sample(extended).queryFn
+    const writes: string[] = []
+    const reads: string[] = []
+    host.dataset.writes = '[]'
+    host.config = {
+      dialect: 'postgresql',
+      databaseId: 'columns',
+      queryFn: async (sql: string, params: import('../src').Params) => {
+        if (/^ALTER /.test(sql)) {
+          writes.push(sql)
+          host.dataset.writes = JSON.stringify(writes)
+          if (host.dataset.refuse) throw Error('cannot cast')
+          return []
+        }
+        if (writes.length) reads.push(sql)
+        host.dataset.reads = JSON.stringify(reads)
+        const rows = await query(sql, params)
+        if (sql.includes('AS identity_kind') && host.dataset.changed)
+          return rows.map((row: object) => ({ ...row, required: 0 }))
+        if (writes.some((write) => write.includes('DROP COLUMN')))
+          return rows.filter((row: { field?: string }) => row.field !== 'owner')
+        return rows
+      },
+    }
+  }, extended)
+  return studio
+}
+
+async function openColumn(page: Page, change: string, column: string) {
+  const dialog = page.getByRole('dialog')
+  await page.getByRole('button', { name: 'Alter table', exact: true }).click()
+  await dialog.getByLabel('Change').selectOption(change)
+  await dialog.getByLabel('Column name').selectOption(column)
+  return dialog
+}
+
+test('changes only what differs and keeps the form when the server refuses', async ({ page }) => {
+  const studio = await columnHost(page)
+  await page.getByRole('button', { name: 'Structure', exact: true }).click()
+  const dialog = await openColumn(page, 'Change column', 'owner')
+  const click = (name: string) => dialog.getByRole('button', { name, exact: true }).click()
+  await expect(dialog.getByLabel('Nullable')).not.toBeChecked()
+  await click('Preview SQL')
+  await expect(dialog.getByRole('alert')).toHaveText('Nothing was changed.')
+  await dialog.getByLabel('Nullable').check()
+  await click('Preview SQL')
+  await expect(dialog.locator('pre')).toHaveText(
+    'ALTER TABLE "public"."projects"\n  ALTER COLUMN "owner" DROP NOT NULL',
+  )
+  // Nothing is lost, so no acknowledgement is asked.
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0)
+  await click('Back to form')
+  await dialog.getByLabel('Data type').selectOption('TEXT')
+  await dialog.getByLabel('Default', { exact: true }).selectOption('set')
+  await dialog.getByLabel('New default value').fill("O'Brien")
+  await click('Preview SQL')
+  const statement = [
+    'ALTER TABLE "public"."projects"',
+    '  ALTER COLUMN "owner" DROP DEFAULT,',
+    '  ALTER COLUMN "owner" TYPE TEXT,',
+    '  ALTER COLUMN "owner" DROP NOT NULL,',
+    `  ALTER COLUMN "owner" SET DEFAULT 'O''Brien'`,
+  ].join('\n')
+  await expect(dialog.locator('pre')).toHaveText(statement)
+  await expect(dialog.getByRole('button', { name: 'Confirm change' })).toBeDisabled()
+  await studio.evaluate((node) => {
+    node.dataset.refuse = 'yes'
+  })
+  await dialog.getByRole('checkbox').check()
+  await click('Confirm change')
+  await expect(dialog.getByRole('alert')).toHaveText('cannot cast')
+  await expect(dialog.getByLabel('Data type')).toHaveValue('TEXT')
+  await expect(dialog.getByLabel('New default value')).toHaveValue("O'Brien")
+  await expect(studio).toHaveAttribute('data-writes', JSON.stringify([statement]))
+})
+
+test('does not send a change to a column that was altered meanwhile', async ({ page }) => {
+  const studio = await columnHost(page)
+  await page.getByRole('button', { name: 'Structure', exact: true }).click()
+  const dialog = await openColumn(page, 'Change column', 'name')
+  await dialog.getByLabel('Data type').selectOption('TEXT')
+  await dialog.getByRole('button', { name: 'Preview SQL' }).click()
+  await studio.evaluate((node) => {
+    node.dataset.changed = 'yes'
+  })
+  await dialog.getByRole('checkbox').check()
+  await dialog.getByRole('button', { name: 'Confirm change' }).click()
+  await expect(dialog.getByRole('alert')).toHaveText(
+    'The column changed on the server. Review it again.',
+  )
+  // The form shows the column as it is now.
+  await expect(dialog.getByLabel('Nullable')).toBeChecked()
+  await expect(dialog.getByLabel('Data type')).toHaveValue('')
+  await expect(studio).toHaveAttribute('data-writes', '[]')
+})
+
+test('limits what key and identity columns offer', async ({ page }) => {
+  await columnHost(page, true)
+  await page.getByRole('button', { name: 'Structure', exact: true }).click()
+  const dialog = await openColumn(page, 'Change column', 'id')
+  await expect(dialog.getByLabel('Nullable')).toBeDisabled()
+  await expect(dialog.getByLabel('Default', { exact: true })).toBeDisabled()
+  await expect(dialog.getByText('can only change between INTEGER and BIGINT')).toBeVisible()
+  await expect(dialog.locator('option[value="TEXT"]')).toBeDisabled()
+  await dialog.getByLabel('Change').selectOption('Drop column')
+  await dialog.getByLabel('Column name').selectOption('id')
+  await expect(dialog.getByText('Primary key columns cannot be dropped here.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Preview SQL' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('cannot be dropped')
+})
+
+test('drops a filtered and sorted column after acknowledgement', async ({ page }) => {
+  const studio = await columnHost(page)
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await click('Filter')
+  await click('Column')
+  await page.getByRole('option', { name: /^owner/ }).click()
+  await page.getByPlaceholder('Value').fill('Ava')
+  await click('Apply filters')
+  await page
+    .getByRole('columnheader', { name: /^owner\b/ })
+    .getByRole('button')
+    .click()
+  await click('Structure')
+  const dialog = await openColumn(page, 'Drop column', 'owner')
+  await expect(dialog.getByText('character varying(80)')).toBeVisible()
+  await click('Preview SQL')
+  await expect(dialog.locator('pre')).toHaveText(
+    'ALTER TABLE "public"."projects" DROP COLUMN "owner"',
+  )
+  await expect(dialog.getByRole('button', { name: 'Confirm change' })).toBeDisabled()
+  await dialog.getByRole('checkbox').check()
+  await click('Confirm change')
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('columnheader', { name: /^name\b/ })).toBeVisible()
+  await expect(page.getByRole('columnheader', { name: /^owner\b/ })).toHaveCount(0)
+  await expect(page.getByRole('gridcell').first()).toBeVisible()
+  await expect(page.getByRole('alert')).toBeEmpty()
+  const reads: string[] = JSON.parse((await studio.getAttribute('data-reads')) ?? '[]')
+  expect(reads.some((sql) => sql.startsWith('SELECT "id"'))).toBe(true)
+  expect(reads.filter((sql) => sql.startsWith('SELECT "') && sql.includes('"owner"'))).toEqual([])
+})

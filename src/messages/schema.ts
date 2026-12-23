@@ -88,5 +88,33 @@ export const schemaLabels = {
   invalidRename: 'Choose an existing column and an unused name.',
   missingSourceColumn: 'Select at least one source column.',
   sameSource: 'Choose a different source for the view.',
+  changeColumn: 'Change column',
+  dropColumn: 'Drop column',
+  chooseColumn: 'Choose a column',
+  keepType: 'Keep current: {type}',
+  defaultAction: 'Default',
+  keepDefault: 'Keep current: {value}',
+  setDefault: 'Set a value',
+  dropDefault: 'Drop default',
+  newDefault: 'New default value',
+  noChanges: 'Nothing was changed.',
+  typeWarning:
+    'Stored values are converted to the new type. The server may round or truncate them, or refuse the change.',
+  nullWarning:
+    'Outside strict SQL mode, the server replaces stored NULL values with a value such as 0 or an empty string.',
+  dropColumnWarning:
+    'This permanently deletes the column and its values. Views, triggers and routines that use it may stop working.',
+  alsoDropped: 'Also removes or changes: {names}.',
+  columnChanged: 'The column changed on the server. Review it again.',
+  columnUnreadable: 'Cannot read the column definition.',
+  inexactDefinition:
+    'Parker cannot restate this definition exactly, so its type and NOT NULL cannot be changed here. Use SQL instead.',
+  unsupportedDefault: 'Setting a default for {type} is not supported here.',
+  generatedColumn: 'Generated columns cannot be changed here.',
+  identityColumn:
+    'Identity, serial and auto-increment columns can only change between INTEGER and BIGINT.',
+  primaryColumn: 'Primary key columns stay NOT NULL.',
+  dropPrimary: 'Primary key columns cannot be dropped here.',
+  dropShared: '{name} also covers other columns. Dropping this column would change or remove it.',
   removedWhere: 'The new SELECT has no WHERE clause. Previously hidden rows may become visible.',
 }

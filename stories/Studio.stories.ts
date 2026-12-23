@@ -570,6 +570,33 @@ export const ConstraintEditor: Story = {
   },
 }
 
+function columnEditor(change: 'Change column' | 'Drop column', column: string): Story {
+  return {
+    args: { extended: true },
+    async play(context) {
+      await IndexEditor.play?.(context)
+      const root = context.canvasElement.querySelector('parker-studio')?.shadowRoot
+      const choose = (label: string, value: string) => {
+        const list = root?.querySelector<HTMLSelectElement>(
+          `dialog div:not([hidden]) select[aria-label="${label}"]`,
+        )
+        if (!list) throw Error('Missing editor')
+        list.value = value
+        list.dispatchEvent(new Event('change'))
+      }
+      choose('Change', change)
+      choose('Column name', column)
+      // The column is read after it is chosen.
+      const loaded = change === 'Change column' ? 'input[aria-label="Nullable"]' : 'p.mono'
+      await waitFor(() => {
+        if (!root?.querySelector(`dialog ${loaded}`)) throw Error('Waiting for column')
+      })
+    },
+  }
+}
+export const ChangeColumn = columnEditor('Change column', 'name')
+export const DropColumn = columnEditor('Drop column', 'owner')
+
 export const Snippets: Story = {
   async play({ canvasElement }) {
     const studio = canvasElement.querySelector('parker-studio')

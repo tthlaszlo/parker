@@ -6,6 +6,7 @@ import { parseSnapshot, plainColumns, takeSnapshot } from '../src/core/snapshot'
 import { keepsSchema } from '../src/core/sql-text'
 import { reselect } from '../src/core/table-view'
 import type { Context } from '../src/core/ui'
+import { type ColumnState, columnDialect } from '../src/dialects/column'
 import { diskProjection } from '../src/dialects/disk'
 import { arrayParameter, fieldFromColumn } from '../src/dialects/fields'
 import { mysqlDetails, mysqlQuery, showCreate } from '../src/dialects/mysql-structure'
@@ -18,6 +19,7 @@ import { streamExport } from '../src/features/stream'
 import { xlsx } from '../src/features/xlsx'
 import { format, localize } from '../src/messages'
 import { normalize, transport } from '../src/transport'
+import type { Statement } from '../src/types'
 
 const t = { schema: 'public', name: 'items' }
 describe('SQL', () => {
@@ -1013,5 +1015,185 @@ describe('stored catalog', () => {
       },
     }
     expect(parseSnapshot(hostile)).toBeUndefined()
+  })
+})
+
+describe('column changes', () => {
+  const t = { schema: 'public', name: 'items' }
+  const keep = { type: '', nullable: true, default: 'keep' as const, value: '' }
+  const state = (extra: Partial<ColumnState> = {}): ColumnState => ({
+    name: 'code',
+    type: 'character varying(80)',
+    nullable: true,
+    fallback: null,
+    generated: false,
+    identity: false,
+    primary: false,
+    owners: [],
+    revision: '',
+    ...extra,
+  })
+  const pg = columnDialect({ dialect: 'postgresql' })
+  const prefix = 'ALTER TABLE "public"."items"\n  ALTER COLUMN "code" '
+  const next = ',\n  ALTER COLUMN "code" '
+
+  it('generates only what changed, in one PostgreSQL statement', () => {
+    expect(pg.alter(t, state(), keep)).toBe('')
+    // Choosing the current type, or dropping a missing default, changes nothing either.
+    expect(pg.alter(t, state({ type: 'integer' }), { ...keep, type: 'INTEGER' })).toBe('')
+    expect(pg.alter(t, state(), { ...keep, default: 'drop' })).toBe('')
+    expect(pg.alter(t, state(), { ...keep, nullable: false })).toBe(prefix + 'SET NOT NULL')
+    expect(pg.alter(t, state({ nullable: false }), keep)).toBe(prefix + 'DROP NOT NULL')
+    expect(pg.alter(t, state(), { ...keep, default: 'set', value: "O'Brien" })).toBe(
+      prefix + "SET DEFAULT 'O''Brien'",
+    )
+    const old = state({ fallback: "'a'::character varying", collation: 'pg_catalog."C"' })
+    expect(pg.alter(t, old, { ...keep, type: 'TEXT' })).toBe(
+      prefix + 'TYPE TEXT COLLATE pg_catalog."C"',
+    )
+    expect(pg.alter(t, old, { type: 'INTEGER', nullable: false, default: 'set', value: '1' })).toBe(
+      `${prefix}DROP DEFAULT${next}TYPE INTEGER${next}SET NOT NULL${next}SET DEFAULT 1`,
+    )
+    expect(pg.alter(t, old, { ...keep, type: 'BOOLEAN', default: 'drop' })).toBe(
+      `${prefix}DROP DEFAULT${next}TYPE BOOLEAN`,
+    )
+  })
+
+  it('validates defaults against the current type', () => {
+    const set = (type: string, value: string) =>
+      pg.alter(t, state({ type }), { ...keep, default: 'set', value })
+    expect(set('numeric(30,4)', '12345678901234.1234')).toContain('12345678901234.1234')
+    expect(set('numeric', '-1.000001')).toContain('-1.000001')
+    expect(() => set('numeric(4,2)', '100')).toThrow(/Invalid default/)
+    expect(() => set('integer', '1; DROP TABLE items')).toThrow(/Invalid default/)
+    expect(() => set('boolean', '')).toThrow(/Invalid default/)
+    expect(() => set('text', 'a\\b')).toThrow(/backslashes/)
+    for (const type of ['text[]', 'jsonb', 'task_status'])
+      expect(() => set(type, 'a')).toThrow(/not supported/)
+  })
+
+  it('limits generated, identity and primary key columns', () => {
+    expect(() => pg.alter(t, state({ generated: true }), { ...keep, type: 'TEXT' })).toThrow(
+      /Generated/,
+    )
+    const identity = state({ type: 'integer', identity: true, nullable: false, primary: true })
+    const locked = { ...keep, nullable: false }
+    expect(pg.alter(t, identity, { ...locked, type: 'BIGINT' })).toContain('TYPE BIGINT')
+    expect(() => pg.alter(t, identity, { ...locked, type: 'TEXT' })).toThrow(/Identity/)
+    expect(() => pg.alter(t, identity, keep)).toThrow(/Identity/)
+    expect(() => pg.alter(t, state({ primary: true, nullable: false }), keep)).toThrow(/NOT NULL/)
+  })
+
+  it('drops columns without CASCADE and protects shared keys', () => {
+    expect(pg.drop(t, state())).toBe('ALTER TABLE "public"."items" DROP COLUMN "code"')
+    for (const dialect of ['mysql', 'mariadb'] as const)
+      expect(columnDialect({ dialect }).drop(t, state({ name: 'a`b' }))).toBe(
+        'ALTER TABLE `public`.`items` DROP COLUMN `a``b`',
+      )
+    expect(() => pg.drop(t, state({ primary: true }))).toThrow(/Primary key/)
+    expect(() => pg.drop(t, state({ owners: [{ name: 'pair', columns: 2 }] }))).toThrow('pair')
+    expect(() => columnDialect({ dialect: 'sqlite' as 'mysql' }).drop(t, state())).toThrow(
+      /Unsupported/,
+    )
+  })
+
+  const line =
+    "`code` varchar(80) CHARACTER SET latin1 COLLATE latin1_bin NOT NULL DEFAULT 'a, (NULL)' COMMENT 'It''s \\\\ DEFAULT'"
+  async function mysqlColumn(
+    dialect: 'mysql' | 'mariadb',
+    column: string,
+    settings: unknown[] = ['latin1', 'latin1_bin', 'utf8mb4_bin', '', 1, 'utf8mb4'],
+  ) {
+    const db = columnDialect({ dialect })
+    const created = `CREATE TABLE \`items\` (\n  ${column},\n  KEY \`by_code\` (\`code\`(10))\n) ENGINE=InnoDB`
+    const state = await db.read(t, 'code', async ({ sql }) =>
+      sql.startsWith('SHOW') ? [['items', created]] : [settings],
+    )
+    return { db, state }
+  }
+
+  it.each(['mysql', 'mariadb'] as const)('restates %s columns for MODIFY', async (dialect) => {
+    const { db, state } = await mysqlColumn(dialect, line)
+    expect(state).toMatchObject({
+      type: 'varchar(80)',
+      nullable: false,
+      fallback: "'a, (NULL)'",
+      owners: [{ name: 'by_code', columns: 1 }],
+    })
+    const unchanged = { ...keep, nullable: false }
+    const modify = 'ALTER TABLE `public`.`items` MODIFY COLUMN `code` '
+    const collated = 'CHARACTER SET latin1 COLLATE latin1_bin'
+    const rest = "COMMENT 'It''s \\\\ DEFAULT'"
+    expect(db.alter(t, state, unchanged)).toBe('')
+    expect(db.alter(t, state, keep)).toBe(
+      `${modify}varchar(80) ${collated} NULL DEFAULT 'a, (NULL)' ${rest}`,
+    )
+    expect(db.alter(t, state, { ...unchanged, type: 'TEXT', default: 'drop' })).toBe(
+      `${modify}text ${collated} NOT NULL ${rest}`,
+    )
+    expect(db.alter(t, state, { ...unchanged, type: 'BIGINT', default: 'set', value: '5' })).toBe(
+      `${modify}bigint NOT NULL DEFAULT 5 ${rest}`,
+    )
+    const column = 'ALTER TABLE `public`.`items` ALTER COLUMN `code` '
+    expect(db.alter(t, state, { ...unchanged, default: 'drop' })).toBe(column + 'DROP DEFAULT')
+    expect(db.alter(t, state, { ...unchanged, default: 'set', value: 'x' })).toBe(
+      column + "SET DEFAULT 'x'",
+    )
+  })
+
+  it('writes CURRENT_TIMESTAMP where each server accepts it', async () => {
+    const stamp = '`code` timestamp NULL DEFAULT NULL'
+    const settings = [null, null, 'utf8mb4_bin', '', 1, 'utf8mb4']
+    const set = { ...keep, default: 'set' as const, value: 'CURRENT_TIMESTAMP' }
+    const mysql = await mysqlColumn('mysql', stamp, settings)
+    expect(mysql.db.alter(t, mysql.state, set)).toContain(
+      'MODIFY COLUMN `code` timestamp NULL DEFAULT CURRENT_TIMESTAMP',
+    )
+    const maria = await mysqlColumn('mariadb', stamp, settings)
+    expect(maria.db.alter(t, maria.state, set)).toContain('SET DEFAULT CURRENT_TIMESTAMP')
+  })
+
+  it('refuses a MODIFY that could not restate the column', async () => {
+    const settings = ['utf8mb4', 'utf8mb4_bin', 'utf8mb4_bin', '', 1, 'utf8mb4']
+    for (const [column, override] of [
+      ['`code` int NOT NULL MYSTERY 1', settings],
+      [
+        "`code` int COMMENT 'a\\\\b'",
+        [...settings.slice(0, 3), 'NO_BACKSLASH_ESCAPES', 1, 'utf8mb4'],
+      ],
+      ["`code` int COMMENT '?'", [...settings.slice(0, 5), 'latin1']],
+    ] as [string, unknown[]][]) {
+      const { db, state } = await mysqlColumn('mariadb', column, override)
+      expect(() => db.alter(t, state, { ...keep, nullable: !state.nullable })).toThrow(/restate/)
+    }
+    // Such a server would add a default of its own.
+    const old = await mysqlColumn('mariadb', '`code` datetime NOT NULL', [
+      null,
+      null,
+      'utf8mb4_bin',
+      '',
+      0,
+      'utf8mb4',
+    ])
+    expect(() =>
+      old.db.alter(t, old.state, { ...keep, nullable: false, type: 'TIMESTAMP' }),
+    ).toThrow(/restate/)
+    await expect(mysqlColumn('mysql', '"code" int')).rejects.toThrow(/Cannot read/)
+  })
+
+  it('reads PostgreSQL columns with bound names', async () => {
+    const seen: Statement[] = []
+    const state = await pg.read(t, 'co"de', async (statement) => {
+      seen.push(statement)
+      return statement.sql.includes('AS identity_kind')
+        ? [['integer', 1, "nextval('s'::regclass)", '', '', null]]
+        : [['items_pkey', 'p', 1]]
+    })
+    expect(state).toMatchObject({ nullable: false, identity: true, primary: true })
+    for (const { sql, params } of seen) {
+      expect(sql).not.toContain('co"de')
+      expect(params).toContain('co"de')
+    }
+    await expect(pg.read(t, 'gone', async () => [])).rejects.toThrow(/Cannot read/)
   })
 })
